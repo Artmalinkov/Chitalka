@@ -72,7 +72,7 @@ public final class HeroSortChecks extends Instrumentation {
         for(int i=0;i<100&&activity.findViewById(R.id.hero_sort)==null;i++)SystemClock.sleep(100);uiOrder("Яков","Борис","Анна");
         runOnMainSync(activity::finish);activity=startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));invoke("showBookDetails",book);tap("ru.devimind.chitalka:id/read_book");tap("Конспект");tap("Герои");uiOrder("Яков","Борис","Анна");
         pass("Настройка сохраняется при пересоздании Activity и новом запуске приложения");
-        tap("ru.devimind.chitalka:id/hero_sort");tap("По дате добавления");uiOrder("Борис","Анна","Яков");tap("+  Добавить");tap("Герой");runOnMainSync(()->((EditText)activity.findViewById(R.id.note_title)).setText("Вера"));tap("Назад к записям");uiOrder("Вера","Борис","Анна","Яков");
+        tap("ru.devimind.chitalka:id/hero_sort");tap("По дате добавления");uiOrder("Борис","Анна","Яков");tap("+  Добавить");runOnMainSync(()->((EditText)activity.findViewById(R.id.note_title)).setText("Вера"));tap("Назад к записям");uiOrder("Вера","Борис","Анна","Яков");
         tap("Яков");runOnMainSync(()->((EditText)activity.findViewById(R.id.note_body)).setText("Ещё одна правка"));tap("Назад к записям");uiOrder("Вера","Борис","Анна","Яков");
         pass("Добавленный через интерфейс герой появляется сверху; правка старого героя не меняет дату");
         library.deleteBook(book,false);invoke("showBookDetails",book);tap("Герои");uiOrder("Вера","Борис","Анна","Яков");tap("ru.devimind.chitalka:id/hero_sort");tap("По алфавиту");uiOrder("Анна","Борис","Вера","Яков");

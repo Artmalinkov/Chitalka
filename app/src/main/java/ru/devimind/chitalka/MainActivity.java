@@ -340,7 +340,7 @@ public final class MainActivity extends Activity {
         String current=prefs.getString("hero_sort","added");int selected="name".equals(current)?1:0;
         new AlertDialog.Builder(dialogContext()).setTitle("Сортировка героев").setSingleChoiceItems(HERO_SORT_LABELS,selected,(dialog,which)->{if(!HERO_SORT_FIELDS[which].equals(current))prefs.edit().putString("hero_sort",HERO_SORT_FIELDS[which]).putBoolean("hero_desc",which==0).apply();dialog.dismiss();showNoteList();}).setNegativeButton("Отмена",null).show();
     }
-    private void addNoteDialog(){if(tab==0||tab==4){chooseStructureType(name->createNote(name.equals("Часть")?"part":name.equals("Глава")?"chapter":"section","",name));return;}if(tab==3){createNote("thought","");return;}String[] types=tab==1?new String[]{"hero"}:new String[]{"quote"};String[] labels=new String[types.length];for(int i=0;i<types.length;i++)labels[i]=Library.typeLabel(types[i]);new AlertDialog.Builder(dialogContext()).setTitle("Добавить в конспект").setItems(labels,(a,index)->createNote(types[index],"")).show();}
+    private void addNoteDialog(){if(tab==0||tab==4){chooseStructureType(name->createNote(name.equals("Часть")?"part":name.equals("Глава")?"chapter":"section","",name));return;}createNote(tab==1?"hero":tab==2?"quote":"thought","");}
     private void chooseStructureType(java.util.function.Consumer<String> chosen){
         hideKeyboard();List<String> values=structureTypes.all();List<String> labels=new ArrayList<>(values);labels.add("Свой вариант");
         new AlertDialog.Builder(dialogContext()).setTitle("Тип записи").setItems(labels.toArray(new String[0]),(dialog,index)->{if(index<values.size())chosen.accept(values.get(index));else customStructureType(chosen);}).setNegativeButton("Отмена",null).show();
