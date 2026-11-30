@@ -36,4 +36,6 @@
     <item name="hero_sort" type="id" />
     <item name="hero_sort_direction" type="id" />
     <item name="notebook_entries" type="id" />
+    <item name="custom_structure_type" type="id" />
+    <item name="choose_structure_type" type="id" />
 </resources>
