@@ -20,8 +20,8 @@ public final class Library extends SQLiteOpenHelper {
         public String label(){return title.trim().isEmpty()?"Без названия":title;}
     }
     public static final class Note {
-        public String id,book,type,title,body,parent,structureType; public int source;
-        Note(Cursor c){id=c.getString(0);book=c.getString(1);type=c.getString(2);title=c.getString(3);body=c.getString(4);parent=c.getString(5);source=c.getInt(6);structureType=c.getString(7);}
+        public String id,book,type,title,body,parent,structureType; public int source; public long created,position;
+        Note(Cursor c){id=c.getString(0);book=c.getString(1);type=c.getString(2);title=c.getString(3);body=c.getString(4);parent=c.getString(5);source=c.getInt(6);structureType=c.getString(7);created=c.getLong(8);position=c.getLong(9);}
         public String label(){return structureType.isEmpty()?(title.trim().isEmpty()?typeLabel(type):title):(structureType+" "+title).trim();}
     }
     public static final class HeroRelation {
@@ -31,11 +31,11 @@ public final class Library extends SQLiteOpenHelper {
     }
     private final Context context;
     private final File folder;
-    public Library(Context c){super(c.getApplicationContext(),"library.db",null,5);context=c.getApplicationContext();folder=new File(context.getFilesDir(),"books");folder.mkdirs();}
+    public Library(Context c){super(c.getApplicationContext(),"library.db",null,6);context=c.getApplicationContext();folder=new File(context.getFilesDir(),"books");folder.mkdirs();}
     @Override public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     @Override public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE books(id TEXT PRIMARY KEY,title TEXT NOT NULL,author TEXT NOT NULL,chapter INTEGER NOT NULL DEFAULT 0,scroll REAL NOT NULL DEFAULT 0,opened INTEGER NOT NULL,country TEXT NOT NULL DEFAULT '',genre TEXT NOT NULL DEFAULT '',started TEXT NOT NULL DEFAULT '',finished TEXT NOT NULL DEFAULT '',kind TEXT NOT NULL DEFAULT 'fb2',page INTEGER NOT NULL DEFAULT 0,total INTEGER NOT NULL DEFAULT 0,removed INTEGER NOT NULL DEFAULT 0,source_outline TEXT NOT NULL DEFAULT '')");
-        db.execSQL("CREATE TABLE notes(id TEXT PRIMARY KEY,book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,type TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,parent_id TEXT REFERENCES notes(id) ON DELETE SET NULL,source INTEGER NOT NULL DEFAULT -1,position INTEGER NOT NULL,updated INTEGER NOT NULL,structure_type TEXT NOT NULL DEFAULT '')");
+        db.execSQL("CREATE TABLE notes(id TEXT PRIMARY KEY,book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,type TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,parent_id TEXT REFERENCES notes(id) ON DELETE SET NULL,source INTEGER NOT NULL DEFAULT -1,position INTEGER NOT NULL,updated INTEGER NOT NULL,structure_type TEXT NOT NULL DEFAULT '',created INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE INDEX notes_book ON notes(book_id,position)");
         createHeroRelations(db);
     }
@@ -49,7 +49,9 @@ public final class Library extends SQLiteOpenHelper {
         if(oldV<3&&newV>=3){db.execSQL("ALTER TABLE books ADD COLUMN kind TEXT NOT NULL DEFAULT 'fb2'");db.execSQL("ALTER TABLE books ADD COLUMN page INTEGER NOT NULL DEFAULT 0");db.execSQL("ALTER TABLE books ADD COLUMN total INTEGER NOT NULL DEFAULT 0");db.execSQL("ALTER TABLE notes ADD COLUMN structure_type TEXT NOT NULL DEFAULT ''");}
         if(oldV<4&&newV>=4){db.execSQL("ALTER TABLE books ADD COLUMN removed INTEGER NOT NULL DEFAULT 0");db.execSQL("ALTER TABLE books ADD COLUMN source_outline TEXT NOT NULL DEFAULT ''");}
         if(oldV<5&&newV>=5)createHeroRelations(db);
-        if(oldV>=1&&newV<=5)return;
+        // Earlier versions retained insertion order, but did not store creation dates.
+        if(oldV<6&&newV>=6)db.execSQL("ALTER TABLE notes ADD COLUMN created INTEGER NOT NULL DEFAULT 0");
+        if(oldV>=1&&newV<=6)return;
         throw new IllegalStateException("Unsupported database upgrade; data retained");
     }
     private static final String BOOK_COLUMNS="id,title,author,chapter,scroll,country,genre,started,finished,opened,kind,page,total,removed";
@@ -122,12 +124,22 @@ public final class Library extends SQLiteOpenHelper {
         for(String extension:new String[]{".fb2",".pdf",".json",".json.bak",".json.new",".cover",".cover.bak",".cover.new"}){File local=file(id,extension);if(local.exists()&&!local.delete())throw new IOException("Запись удалена из библиотеки, но не удалось удалить локальный файл. Повторите удаление.");}
     }
     public static String read(InputStream in)throws IOException{ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)out.write(b,0,n);return out.toString("UTF-8");}
-    public List<Note> notes(String book){List<Note> r=new ArrayList<>();try(Cursor c=getReadableDatabase().rawQuery("SELECT id,book_id,type,title,body,parent_id,source,structure_type FROM notes WHERE book_id=? ORDER BY position",new String[]{book})){while(c.moveToNext())r.add(new Note(c));}return r;}
-    public Note note(String id){try(Cursor c=getReadableDatabase().rawQuery("SELECT id,book_id,type,title,body,parent_id,source,structure_type FROM notes WHERE id=?",new String[]{id})){return c.moveToFirst()?new Note(c):null;}}
+    private static final String NOTE_COLUMNS="id,book_id,type,title,body,parent_id,source,structure_type,created,position";
+    public List<Note> notes(String book){List<Note> r=new ArrayList<>();try(Cursor c=getReadableDatabase().rawQuery("SELECT "+NOTE_COLUMNS+" FROM notes WHERE book_id=? ORDER BY position",new String[]{book})){while(c.moveToNext())r.add(new Note(c));}return r;}
+    public Note note(String id){try(Cursor c=getReadableDatabase().rawQuery("SELECT "+NOTE_COLUMNS+" FROM notes WHERE id=?",new String[]{id})){return c.moveToFirst()?new Note(c):null;}}
+    public List<Note> heroes(String book,String field,boolean descending){
+        List<Note> rows=new ArrayList<>();for(Note n:notes(book))if("hero".equals(n.type))rows.add(n);
+        Collator collator=Collator.getInstance(new Locale("ru"));collator.setStrength(Collator.SECONDARY);
+        rows.sort((a,b)->{int order="name".equals(field)?collator.compare(a.label().trim(),b.label().trim()):0;
+            if(order==0)order=Long.compare(a.created,b.created);
+            if(order==0)order=Long.compare(a.position,b.position);
+            if(order==0)order=a.id.compareTo(b.id);
+            return descending?-order:order;});return rows;
+    }
     public List<Note> orderedNotes(String book){List<Note> all=notes(book),ordered=new ArrayList<>();Set<String> seen=new HashSet<>();for(Note n:all)if(n.parent==null)orderNote(n,all,ordered,seen);for(Note n:all)orderNote(n,all,ordered,seen);return ordered;}
     private void orderNote(Note n,List<Note> all,List<Note> ordered,Set<String> seen){if(!seen.add(n.id))return;ordered.add(n);for(Note child:all)if(n.id.equals(child.parent))orderNote(child,all,ordered,seen);}
     public Note add(String book,String type,int source,String text){
-        String id=UUID.randomUUID().toString();ContentValues v=new ContentValues();v.put("id",id);v.put("book_id",book);v.put("type",type);v.put("title","");v.put("body",text);v.put("source",source);v.put("updated",System.currentTimeMillis());
+        String id=UUID.randomUUID().toString();ContentValues v=new ContentValues();v.put("id",id);v.put("book_id",book);v.put("type",type);v.put("title","");v.put("body",text);v.put("source",source);long now=System.currentTimeMillis();v.put("updated",now);v.put("created",now);
         try(Cursor c=getReadableDatabase().rawQuery("SELECT COALESCE(MAX(position),0)+1 FROM notes WHERE book_id=?",new String[]{book})){c.moveToFirst();v.put("position",c.getInt(0));}
         getWritableDatabase().insertOrThrow("notes",null,v);return note(id);
     }

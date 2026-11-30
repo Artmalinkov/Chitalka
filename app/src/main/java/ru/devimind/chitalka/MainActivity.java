@@ -36,6 +36,8 @@ public final class MainActivity extends Activity {
     private boolean readerActive,readerControlsVisible;private View readerHeader;
     private static final String[] SORT_FIELDS={"opened","author","title","country","genre","started","finished"};
     private static final String[] SORT_LABELS={"Недавно открытые","Автор","Название","Страна автора","Жанр","Дата начала чтения","Дата завершения чтения"};
+    private static final String[] HERO_SORT_FIELDS={"added","name"};
+    private static final String[] HERO_SORT_LABELS={"По дате добавления","По алфавиту"};
     private final Runnable saveNoteJob=()->flushNote();
     private final Runnable savePositionJob=()->savePosition();
 
@@ -315,10 +317,16 @@ public final class MainActivity extends Activity {
         flushNote();relationsHeroId=null;editing=null;if(pane==null)return;pane.removeAllViews();paneHeader("Конспект",null);TextView sub=d.text(book.title,12,d.muted);sub.setMaxLines(2);pane.addView(sub);d.gap(pane,16);
         String[] names={"Записи","Герои","Цитаты","Мои мысли","Структура"};int[][] rows={{4,0,1},{2,3}};
         for(int[] row:rows){LinearLayout tabs=d.row();for(int t:row){TextView b=d.text(names[t],13,tab==t?d.text:d.muted);b.setContentDescription(names[t]);b.setGravity(Gravity.CENTER);b.setPadding(d.dp(4),d.dp(8),d.dp(4),d.dp(8));if(tab==t)b.setBackground(d.surface(d.field));b.setOnClickListener(v->{tab=t;hideKeyboard();showNoteList();});tabs.addView(b,new LinearLayout.LayoutParams(0,d.dp(44),1));}pane.addView(tabs);d.gap(pane,4);}d.gap(pane,10);
+        if(tab==1){
+            boolean alphabetical="name".equals(prefs.getString("hero_sort","added")),descending=prefs.getBoolean("hero_desc",true);
+            LinearLayout sorting=d.row();TextView choose=d.button(HERO_SORT_LABELS[alphabetical?1:0],false,this::heroSortDialog);choose.setTextSize(12);choose.setId(R.id.hero_sort);choose.setMaxLines(2);sorting.addView(choose,new LinearLayout.LayoutParams(0,d.dp(52),1));
+            String orderLabel=alphabetical?(descending?"Я → А":"А → Я"):(descending?"Новые ↓":"Старые ↑");
+            TextView direction=d.button(orderLabel,false,()->{prefs.edit().putBoolean("hero_desc",!descending).apply();showNoteList();});direction.setTextSize(12);direction.setId(R.id.hero_sort_direction);direction.setContentDescription((alphabetical?(descending?"От Я до А":"От А до Я"):(descending?"Сначала новые":"Сначала старые"))+". Изменить порядок героев");LinearLayout.LayoutParams order=new LinearLayout.LayoutParams(d.dp(100),d.dp(52));order.leftMargin=d.dp(8);sorting.addView(direction,order);pane.addView(sorting);d.gap(pane,10);
+        }
         if(tab==4&&!paper()&&!pdf()&&!archived()){showBookStructure();return;}
         add(pane,d.button(tab==3?"+  Моя мысль":"+  Добавить",true,this::addNoteDialog),-1,46);d.gap(pane,10);
         if(tab==2&&!paper()&&!pdf()&&!archived()){add(pane,d.button("Цитата из выделенного текста",false,this::quote),-1,44);d.gap(pane,10);}
-        ScrollView scroll=new ScrollView(this);pane.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));LinearLayout entries=d.column();scroll.addView(entries);List<Library.Note> all=library.orderedNotes(bookId);int visible=0;
+        ScrollView scroll=new ScrollView(this);pane.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));LinearLayout entries=d.column();entries.setId(R.id.notebook_entries);scroll.addView(entries);List<Library.Note> all=tab==1?library.heroes(bookId,prefs.getString("hero_sort","added"),prefs.getBoolean("hero_desc",true)):library.orderedNotes(bookId);int visible=0;
         for(Library.Note n:all){if(tab==1&&!n.type.equals("hero")||tab==2&&!n.type.equals("quote")||tab==3&&!n.type.equals("thought")||(tab==0||tab==4)&&!(n.type.equals("part")||n.type.equals("chapter")||n.type.equals("section")))continue;visible++;
             LinearLayout card=d.column();card.setPadding(d.dp(12),d.dp(12),d.dp(12),d.dp(12));card.setBackground(d.surface(d.field));card.addView(d.text((n.structureType.isEmpty()?Library.typeLabel(n.type):n.structureType).toUpperCase(new Locale("ru")),9,d.silver));d.gap(card,6);card.addView(d.title(n.label(),16));if(!n.body.trim().isEmpty()){d.gap(card,6);TextView excerpt=d.text(n.body,13,d.muted);excerpt.setMaxLines(3);excerpt.setEllipsize(TextUtils.TruncateAt.END);card.addView(excerpt);}
             if(n.type.equals("hero")){int count=library.heroRelations(n.id).size();if(count>0){d.gap(card,6);card.addView(d.text("Связей с героями: "+count,11,d.silver));}}
@@ -327,6 +335,10 @@ public final class MainActivity extends Activity {
         }
         if(visible==0){d.gap(entries,20);TextView empty=d.text(tab==1?"Сохраните имя героя и собственное описание.":tab==2?"Добавляйте цитаты во время чтения.":tab==3?"Записывайте собственные мысли, вопросы и выводы.":"Добавляйте свои части и главы конспекта по мере чтения.",15,d.muted);empty.setLineSpacing(d.dp(4),1);entries.addView(empty);}
         d.gap(pane,8);pane.addView(d.text("Записи сохраняются автоматически",11,d.muted));
+    }
+    private void heroSortDialog(){
+        String current=prefs.getString("hero_sort","added");int selected="name".equals(current)?1:0;
+        new AlertDialog.Builder(dialogContext()).setTitle("Сортировка героев").setSingleChoiceItems(HERO_SORT_LABELS,selected,(dialog,which)->{if(!HERO_SORT_FIELDS[which].equals(current))prefs.edit().putString("hero_sort",HERO_SORT_FIELDS[which]).putBoolean("hero_desc",which==0).apply();dialog.dismiss();showNoteList();}).setNegativeButton("Отмена",null).show();
     }
     private void addNoteDialog(){if((paper()||pdf()||archived())&&(tab==0||tab==4)){createNote("section","");return;}if(tab==3){createNote("thought","");return;}String[] types=tab==1?new String[]{"hero"}:tab==2?new String[]{"quote"}:new String[]{"part","chapter","section"};String[] labels=new String[types.length];for(int i=0;i<types.length;i++)labels[i]=Library.typeLabel(types[i]);new AlertDialog.Builder(dialogContext()).setTitle("Добавить в конспект").setItems(labels,(a,index)->createNote(types[index],"")).show();}
     private void createNote(String type,String text){try{Library.Note n=library.add(bookId,type,archived()?-1:type.equals("hero")||type.equals("part")||type.equals("section")?-1:(paper()||pdf())?library.book(bookId).page:chapter,text);tab=type.equals("hero")?1:type.equals("quote")?2:type.equals("thought")?3:0;if(!paneOpen)showPane();openEditor(n);}catch(Exception e){fail("Не удалось создать запись",e);}}

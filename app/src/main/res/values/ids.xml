@@ -33,4 +33,7 @@
     <item name="pdf_zoom_controls" type="id" />
     <item name="hero_relations" type="id" />
     <item name="hero_relation_description" type="id" />
+    <item name="hero_sort" type="id" />
+    <item name="hero_sort_direction" type="id" />
+    <item name="notebook_entries" type="id" />
 </resources>
