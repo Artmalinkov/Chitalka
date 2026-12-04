@@ -20,8 +20,8 @@ public final class Library extends SQLiteOpenHelper {
         public String label(){return title.trim().isEmpty()?"Без названия":title;}
     }
     public static final class Note {
-        public String id,book,type,title,body,parent,structureType; public int source; public long created,position;
-        Note(Cursor c){id=c.getString(0);book=c.getString(1);type=c.getString(2);title=c.getString(3);body=c.getString(4);parent=c.getString(5);source=c.getInt(6);structureType=c.getString(7);created=c.getLong(8);position=c.getLong(9);}
+        public String id,book,type,title,body,parent,structureType,quoteHero,quoteTopic; public int source; public long created,position;
+        Note(Cursor c){id=c.getString(0);book=c.getString(1);type=c.getString(2);title=c.getString(3);body=c.getString(4);parent=c.getString(5);source=c.getInt(6);structureType=c.getString(7);created=c.getLong(8);position=c.getLong(9);quoteHero=c.getString(10);quoteTopic=c.getString(11);}
         public String label(){return structureType.isEmpty()?(title.trim().isEmpty()?typeLabel(type):title):(structureType+" "+title).trim();}
     }
     public static final class HeroRelation {
@@ -29,16 +29,24 @@ public final class Library extends SQLiteOpenHelper {
         HeroRelation(Cursor c){id=c.getString(0);book=c.getString(1);heroA=c.getString(2);heroB=c.getString(3);description=c.getString(4);}
         public String other(String hero){if(heroA.equals(hero))return heroB;if(heroB.equals(hero))return heroA;throw new IllegalArgumentException("Герой не участвует в связи");}
     }
+    public static final class QuoteTopic {
+        public final String id,title;
+        QuoteTopic(Cursor c){id=c.getString(0);title=c.getString(1);}
+    }
     private final Context context;
     private final File folder;
-    public Library(Context c){super(c.getApplicationContext(),"library.db",null,6);context=c.getApplicationContext();folder=new File(context.getFilesDir(),"books");folder.mkdirs();}
+    public Library(Context c){super(c.getApplicationContext(),"library.db",null,7);context=c.getApplicationContext();folder=new File(context.getFilesDir(),"books");folder.mkdirs();}
     @Override public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     @Override public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE books(id TEXT PRIMARY KEY,title TEXT NOT NULL,author TEXT NOT NULL,chapter INTEGER NOT NULL DEFAULT 0,scroll REAL NOT NULL DEFAULT 0,opened INTEGER NOT NULL,country TEXT NOT NULL DEFAULT '',genre TEXT NOT NULL DEFAULT '',started TEXT NOT NULL DEFAULT '',finished TEXT NOT NULL DEFAULT '',kind TEXT NOT NULL DEFAULT 'fb2',page INTEGER NOT NULL DEFAULT 0,total INTEGER NOT NULL DEFAULT 0,removed INTEGER NOT NULL DEFAULT 0,source_outline TEXT NOT NULL DEFAULT '')");
-        db.execSQL("CREATE TABLE notes(id TEXT PRIMARY KEY,book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,type TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,parent_id TEXT REFERENCES notes(id) ON DELETE SET NULL,source INTEGER NOT NULL DEFAULT -1,position INTEGER NOT NULL,updated INTEGER NOT NULL,structure_type TEXT NOT NULL DEFAULT '',created INTEGER NOT NULL DEFAULT 0)");
+        createQuoteTopics(db);
+        db.execSQL("CREATE TABLE notes(id TEXT PRIMARY KEY,book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,type TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,parent_id TEXT REFERENCES notes(id) ON DELETE SET NULL,source INTEGER NOT NULL DEFAULT -1,position INTEGER NOT NULL,updated INTEGER NOT NULL,structure_type TEXT NOT NULL DEFAULT '',created INTEGER NOT NULL DEFAULT 0,quote_hero_id TEXT REFERENCES notes(id) ON DELETE SET NULL,quote_topic_id TEXT REFERENCES quote_topics(id) ON DELETE SET NULL)");
         db.execSQL("CREATE INDEX notes_book ON notes(book_id,position)");
         createHeroRelations(db);
+        createQuoteLinkIndexes(db);
     }
+    private static void createQuoteTopics(SQLiteDatabase db){db.execSQL("CREATE TABLE quote_topics(id TEXT PRIMARY KEY,title TEXT NOT NULL,normalized TEXT NOT NULL UNIQUE)");}
+    private static void createQuoteLinkIndexes(SQLiteDatabase db){db.execSQL("CREATE INDEX notes_quote_hero ON notes(quote_hero_id)");db.execSQL("CREATE INDEX notes_quote_topic ON notes(quote_topic_id)");}
     private static void createHeroRelations(SQLiteDatabase db){
         db.execSQL("CREATE TABLE hero_relations(id TEXT PRIMARY KEY,book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,hero_a TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,hero_b TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,description TEXT NOT NULL DEFAULT '',updated INTEGER NOT NULL,CHECK(hero_a < hero_b),UNIQUE(book_id,hero_a,hero_b))");
         db.execSQL("CREATE INDEX hero_relations_b ON hero_relations(hero_b)");
@@ -51,7 +59,8 @@ public final class Library extends SQLiteOpenHelper {
         if(oldV<5&&newV>=5)createHeroRelations(db);
         // Earlier versions retained insertion order, but did not store creation dates.
         if(oldV<6&&newV>=6)db.execSQL("ALTER TABLE notes ADD COLUMN created INTEGER NOT NULL DEFAULT 0");
-        if(oldV>=1&&newV<=6)return;
+        if(oldV<7&&newV>=7){createQuoteTopics(db);db.execSQL("ALTER TABLE notes ADD COLUMN quote_hero_id TEXT REFERENCES notes(id) ON DELETE SET NULL");db.execSQL("ALTER TABLE notes ADD COLUMN quote_topic_id TEXT REFERENCES quote_topics(id) ON DELETE SET NULL");createQuoteLinkIndexes(db);}
+        if(oldV>=1&&newV<=7)return;
         throw new IllegalStateException("Unsupported database upgrade; data retained");
     }
     private static final String BOOK_COLUMNS="id,title,author,chapter,scroll,country,genre,started,finished,opened,kind,page,total,removed";
@@ -124,7 +133,7 @@ public final class Library extends SQLiteOpenHelper {
         for(String extension:new String[]{".fb2",".pdf",".json",".json.bak",".json.new",".cover",".cover.bak",".cover.new"}){File local=file(id,extension);if(local.exists()&&!local.delete())throw new IOException("Запись удалена из библиотеки, но не удалось удалить локальный файл. Повторите удаление.");}
     }
     public static String read(InputStream in)throws IOException{ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)out.write(b,0,n);return out.toString("UTF-8");}
-    private static final String NOTE_COLUMNS="id,book_id,type,title,body,parent_id,source,structure_type,created,position";
+    private static final String NOTE_COLUMNS="id,book_id,type,title,body,parent_id,source,structure_type,created,position,quote_hero_id,quote_topic_id";
     public List<Note> notes(String book){List<Note> r=new ArrayList<>();try(Cursor c=getReadableDatabase().rawQuery("SELECT "+NOTE_COLUMNS+" FROM notes WHERE book_id=? ORDER BY position",new String[]{book})){while(c.moveToNext())r.add(new Note(c));}return r;}
     public Note note(String id){try(Cursor c=getReadableDatabase().rawQuery("SELECT "+NOTE_COLUMNS+" FROM notes WHERE id=?",new String[]{id})){return c.moveToFirst()?new Note(c):null;}}
     public List<Note> heroes(String book,String field,boolean descending){return notebookNotes(book,"hero",field,descending);}
@@ -159,6 +168,17 @@ public final class Library extends SQLiteOpenHelper {
     }
     public void save(Note n){ContentValues v=new ContentValues();v.put("structure_type",n.structureType==null?"":n.structureType.trim());v.put("title",n.title);v.put("body",n.body);v.put("parent_id",n.parent);v.put("source",n.source);v.put("updated",System.currentTimeMillis());getWritableDatabase().update("notes",v,"id=?",new String[]{n.id});}
     public void delete(Note n){getWritableDatabase().delete("notes","id=?",new String[]{n.id});}
+    public List<QuoteTopic> quoteTopics(){List<QuoteTopic> rows=new ArrayList<>();try(Cursor c=getReadableDatabase().rawQuery("SELECT id,title FROM quote_topics",null)){while(c.moveToNext())rows.add(new QuoteTopic(c));}Collator collator=Collator.getInstance(new Locale("ru"));collator.setStrength(Collator.SECONDARY);rows.sort((a,b)->{int order=collator.compare(a.title,b.title);return order!=0?order:a.id.compareTo(b.id);});return rows;}
+    public QuoteTopic quoteTopic(String id){if(id==null)return null;try(Cursor c=getReadableDatabase().rawQuery("SELECT id,title FROM quote_topics WHERE id=?",new String[]{id})){return c.moveToFirst()?new QuoteTopic(c):null;}}
+    public QuoteTopic addQuoteTopic(String value){
+        String title=value==null?"":value.replaceAll("[\\s\\p{Z}]+"," ").trim();if(title.isEmpty())throw new IllegalArgumentException("Введите название темы");String normalized=title.toLowerCase(Locale.ROOT);
+        ContentValues values=new ContentValues();values.put("id",UUID.randomUUID().toString());values.put("title",title);values.put("normalized",normalized);getWritableDatabase().insertWithOnConflict("quote_topics",null,values,SQLiteDatabase.CONFLICT_IGNORE);
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT id,title FROM quote_topics WHERE normalized=?",new String[]{normalized})){if(c.moveToFirst())return new QuoteTopic(c);}throw new IllegalStateException("Не удалось сохранить тему");
+    }
+    private Note requireQuote(String id){Note quote=note(id);if(quote==null||!"quote".equals(quote.type))throw new IllegalArgumentException("Выберите существующую цитату");return quote;}
+    private void updateQuoteLink(String quote,String column,String value){ContentValues values=new ContentValues();if(value==null)values.putNull(column);else values.put(column,value);values.put("updated",System.currentTimeMillis());getWritableDatabase().update("notes",values,"id=?",new String[]{quote});}
+    public void linkQuoteHero(String quote,String hero){Note target=requireQuote(quote);if(hero!=null){Note person=note(hero);if(person==null||!"hero".equals(person.type)||!target.book.equals(person.book))throw new IllegalArgumentException("Выберите героя из этой книги");}updateQuoteLink(quote,"quote_hero_id",hero);}
+    public void linkQuoteTopic(String quote,String topic){requireQuote(quote);if(topic!=null&&quoteTopic(topic)==null)throw new IllegalArgumentException("Тема не найдена");updateQuoteLink(quote,"quote_topic_id",topic);}
     private static final String RELATION_COLUMNS="id,book_id,hero_a,hero_b,description";
     public List<HeroRelation> heroRelations(String hero){List<HeroRelation> rows=new ArrayList<>();try(Cursor c=getReadableDatabase().rawQuery("SELECT "+RELATION_COLUMNS+" FROM hero_relations WHERE hero_a=? OR hero_b=? ORDER BY updated DESC,id",new String[]{hero,hero})){while(c.moveToNext())rows.add(new HeroRelation(c));}return rows;}
     public List<HeroRelation> bookHeroRelations(String book){List<HeroRelation> rows=new ArrayList<>();try(Cursor c=getReadableDatabase().rawQuery("SELECT "+RELATION_COLUMNS+" FROM hero_relations WHERE book_id=? ORDER BY updated DESC,id",new String[]{book})){while(c.moveToNext())rows.add(new HeroRelation(c));}return rows;}
@@ -184,8 +204,10 @@ public final class Library extends SQLiteOpenHelper {
     private void append(StringBuilder s,Note n,int level,Fb2.Book book){
         for(int i=0;i<level;i++)s.append('#');s.append(' ').append(n.label().replace('\n',' ')).append("\n\n");
         if(n.type.equals("quote")){for(String line:n.body.split("\n",-1))s.append("> ").append(line).append('\n');}else s.append(n.body).append('\n');
+        if(n.type.equals("quote")){Note hero=n.quoteHero==null?null:note(n.quoteHero);QuoteTopic topic=quoteTopic(n.quoteTopic);if(hero!=null)s.append("\n**Герой:** ").append(markdownInline(hero.label())).append('\n');if(topic!=null)s.append("\n**Тема:** ").append(markdownInline(topic.title)).append('\n');}
         BookRow row=book(n.book);if(row!=null&&(row.paper()||row.pdf())&&n.source>0)s.append("\n_Источник: страница ").append(n.source).append("_\n");
         else if(n.source>=0&&n.source<book.chapters.size())s.append("\n_Источник: ").append(book.chapters.get(n.source).part).append(" · ").append(book.chapters.get(n.source).title).append("_\n");
         s.append('\n');
     }
+    private static String markdownInline(String value){return value.replace("\\","\\\\").replace("*","\\*").replace("_","\\_").replace("[","\\[").replace("]","\\]").replace('\r',' ').replace('\n',' ');}
 }

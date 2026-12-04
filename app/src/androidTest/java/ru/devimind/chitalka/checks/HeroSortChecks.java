@@ -35,7 +35,7 @@ public final class HeroSortChecks extends Instrumentation {
     private void uiOrder(String... expected){List<String> actual=new ArrayList<>();runOnMainSync(()->{View entries=activity.findViewById(R.id.notebook_entries);expect(entries!=null,"Hero entries displayed");collect(entries,actual);});expect(actual.equals(Arrays.asList(expected)),"Displayed order: "+actual);}
     private void shot(String name)throws Exception{SystemClock.sleep(350);Bitmap b=getUiAutomation().takeScreenshot();try(OutputStream out=new FileOutputStream(new File(folder,name+".png"))){b.compress(Bitmap.CompressFormat.PNG,100,out);}b.recycle();}
     private void checkSort()throws Exception{
-        expect(library.getReadableDatabase().getVersion()==6,"Schema 6");SQLiteDatabase fresh=SQLiteDatabase.create(null);try{library.onConfigure(fresh);library.onCreate(fresh);try(Cursor c=fresh.rawQuery("SELECT created FROM notes",null)){expect(c.getColumnIndex("created")>=0,"Creation column on fresh database");}}finally{fresh.close();}
+        expect(library.getReadableDatabase().getVersion()==7,"Schema 7");SQLiteDatabase fresh=SQLiteDatabase.create(null);try{library.onConfigure(fresh);library.onCreate(fresh);try(Cursor c=fresh.rawQuery("SELECT created FROM notes",null)){expect(c.getColumnIndex("created")>=0,"Creation column on fresh database");}}finally{fresh.close();}
         SQLiteDatabase legacyDb=SQLiteDatabase.create(null);try{
             library.onConfigure(legacyDb);library.onCreate(legacyDb);legacyDb.execSQL("ALTER TABLE notes DROP COLUMN created");
             legacyDb.execSQL("INSERT INTO books(id,title,author,opened) VALUES('old-book','Старая книга','Автор',42)");
