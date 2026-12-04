@@ -127,15 +127,26 @@ public final class Library extends SQLiteOpenHelper {
     private static final String NOTE_COLUMNS="id,book_id,type,title,body,parent_id,source,structure_type,created,position";
     public List<Note> notes(String book){List<Note> r=new ArrayList<>();try(Cursor c=getReadableDatabase().rawQuery("SELECT "+NOTE_COLUMNS+" FROM notes WHERE book_id=? ORDER BY position",new String[]{book})){while(c.moveToNext())r.add(new Note(c));}return r;}
     public Note note(String id){try(Cursor c=getReadableDatabase().rawQuery("SELECT "+NOTE_COLUMNS+" FROM notes WHERE id=?",new String[]{id})){return c.moveToFirst()?new Note(c):null;}}
-    public List<Note> heroes(String book,String field,boolean descending){
-        List<Note> rows=new ArrayList<>();for(Note n:notes(book))if("hero".equals(n.type))rows.add(n);
+    public List<Note> heroes(String book,String field,boolean descending){return notebookNotes(book,"hero",field,descending);}
+    public List<Note> notebookNotes(String book,String category,String field,boolean descending){
+        boolean structure="records".equals(category);List<Note> rows=new ArrayList<>();
+        for(Note n:notes(book))if(structure?("part".equals(n.type)||"chapter".equals(n.type)||"section".equals(n.type)):category.equals(n.type))rows.add(n);
         Collator collator=Collator.getInstance(new Locale("ru"));collator.setStrength(Collator.SECONDARY);
-        rows.sort((a,b)->{int order="name".equals(field)?collator.compare(a.label().trim(),b.label().trim()):0;
+        rows.sort((a,b)->{int order="name".equals(field)?collator.compare(noteSortName(a),noteSortName(b)):0;
             if(order==0)order=Long.compare(a.created,b.created);
             if(order==0)order=Long.compare(a.position,b.position);
             if(order==0)order=a.id.compareTo(b.id);
-            return descending?-order:order;});return rows;
+            return descending?-order:order;});
+        if(!structure)return rows;
+        Set<String> ids=new HashSet<>();for(Note n:rows)ids.add(n.id);
+        Map<String,List<Note>> children=new HashMap<>();List<Note> roots=new ArrayList<>();
+        for(Note n:rows){if(n.parent==null||!ids.contains(n.parent))roots.add(n);else children.computeIfAbsent(n.parent,key->new ArrayList<>()).add(n);}
+        List<Note> ordered=new ArrayList<>();Set<String> seen=new HashSet<>();
+        for(Note n:roots)sortedBranch(n,children,ordered,seen);
+        for(Note n:rows)sortedBranch(n,children,ordered,seen);return ordered;
     }
+    private static String noteSortName(Note n){if("hero".equals(n.type))return n.label().trim();String title=n.title.trim();if(!title.isEmpty())return title;String text=n.body.trim();return text.isEmpty()?n.label().trim():text;}
+    private static void sortedBranch(Note n,Map<String,List<Note>> children,List<Note> ordered,Set<String> seen){if(!seen.add(n.id))return;ordered.add(n);List<Note> branch=children.get(n.id);if(branch!=null)for(Note child:branch)sortedBranch(child,children,ordered,seen);}
     public List<Note> orderedNotes(String book){List<Note> all=notes(book),ordered=new ArrayList<>();Set<String> seen=new HashSet<>();for(Note n:all)if(n.parent==null)orderNote(n,all,ordered,seen);for(Note n:all)orderNote(n,all,ordered,seen);return ordered;}
     private void orderNote(Note n,List<Note> all,List<Note> ordered,Set<String> seen){if(!seen.add(n.id))return;ordered.add(n);for(Note child:all)if(n.id.equals(child.parent))orderNote(child,all,ordered,seen);}
     public Note add(String book,String type,int source,String text){

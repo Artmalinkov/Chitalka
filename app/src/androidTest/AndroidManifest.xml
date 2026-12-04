@@ -16,4 +16,5 @@
     <instrumentation android:name="ru.devimind.chitalka.checks.HeroRelationChecks" android:targetPackage="ru.devimind.chitalka" />
     <instrumentation android:name="ru.devimind.chitalka.checks.HeroSortChecks" android:targetPackage="ru.devimind.chitalka" />
     <instrumentation android:name="ru.devimind.chitalka.checks.StructureTypesChecks" android:targetPackage="ru.devimind.chitalka" />
+    <instrumentation android:name="ru.devimind.chitalka.checks.NotebookSortChecks" android:targetPackage="ru.devimind.chitalka" />
 </manifest>
