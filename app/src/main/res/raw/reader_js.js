@@ -11,7 +11,8 @@
     });
   });
   var mode = config.mode, page = 0, pageCount = 1, step = 1, busy = true;
-  var lastAnchor = null, resizeTimer, scrollTimer;
+  var lastAnchor = null, resizeTimer, scrollTimer, layoutToken = 0;
+  var suspended = !!config.suspended, frozenAnchor = null, frozenScrollY = 0;
 
   function textRange(element, offset) {
     var walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT), node;
@@ -83,8 +84,8 @@
     }
     return lastAnchor || { c: 0, b: 0, o: 0 };
   }
-  function report() {
-    if (busy) return;
+  function report(force) {
+    if (busy || (suspended && !force)) return;
     var anchor = visibleAnchor(), section = sections[anchor.c], fraction;
     if (mode === 'scroll') {
       var height = Math.max(1, section.offsetHeight - window.innerHeight);
@@ -94,23 +95,25 @@
     if (window.ReaderHost) window.ReaderHost.position(anchor.c, Math.max(0, Math.min(1, fraction)), JSON.stringify(anchor), page + 1, pageCount);
   }
   function afterLayout(anchor) {
+    var token = ++layoutToken;
     requestAnimationFrame(function () {
-      layout(); restore(anchor);
-      requestAnimationFrame(function () { busy = false; report(); });
+      if (token !== layoutToken) return;
+      layout(); restore(anchor); if (suspended) frozenScrollY = window.scrollY;
+      requestAnimationFrame(function () { if (token !== layoutToken) return; busy = false; report(); });
     });
   }
   window.Reader = {
     canTurn: function (direction) {
-      return !busy && mode === 'pages' && window.getSelection().isCollapsed && page + direction >= 0 && page + direction < pageCount;
+      return !suspended && !busy && mode === 'pages' && window.getSelection().isCollapsed && page + direction >= 0 && page + direction < pageCount;
     },
     preview: function (direction) {
       var target = page + direction;
-      if (mode !== 'pages' || target < 0 || target >= pageCount || (direction && busy)) return false;
+      if (suspended || mode !== 'pages' || target < 0 || target >= pageCount || (direction && busy)) return false;
       flow.style.transform = 'translateX(' + (-target * step) + 'px)';
       return true;
     },
     turn: function (direction) {
-      if (busy || mode !== 'pages' || !window.getSelection().isCollapsed) return;
+      if (suspended || busy || mode !== 'pages' || !window.getSelection().isCollapsed) return;
       var next = page + direction;
       if (next < 0 || next >= pageCount) {
         if (window.ReaderHost) window.ReaderHost.edge(next < 0);
@@ -119,34 +122,40 @@
       setPage(next); report();
     },
     jump: function (chapter) {
-      if (chapter < 0 || chapter >= sections.length) return;
+      if (suspended || chapter < 0 || chapter >= sections.length) return;
       busy = true;
       var anchor = { c: chapter, b: 0, o: 0 };
-      restore(anchor);
-      requestAnimationFrame(function () { busy = false; report(); });
+      lastAnchor = anchor; afterLayout(anchor);
     },
     setMode: function (value) {
       var anchor = lastAnchor || visibleAnchor(); busy = true;
       mode = value === 'pages' ? 'pages' : 'scroll';
       window.scrollTo(0, 0); afterLayout(anchor);
     },
-    snapshot: function () { return { mode: mode, page: page + 1, pages: pageCount, anchor: lastAnchor, busy: busy }; }
+    setSuspended: function (value) {
+      value = !!value; if (suspended === value) return;
+      clearTimeout(scrollTimer); clearTimeout(resizeTimer); tap = null;
+      if (value) { frozenAnchor = busy ? lastAnchor : visibleAnchor(); frozenScrollY = window.scrollY; suspended = true; window.scrollTo(0, frozenScrollY); }
+      else { var anchor = frozenAnchor || lastAnchor; suspended = false; frozenAnchor = null; if (anchor) { busy = true; afterLayout(anchor); } }
+    },
+    snapshot: function () { return { suspended: suspended, mode: mode, page: page + 1, pages: pageCount, anchor: lastAnchor, busy: busy }; }
   };
   window.addEventListener('scroll', function () {
+    if (suspended) { if (!busy && Math.abs(window.scrollY - frozenScrollY) > .5) window.scrollTo(0, frozenScrollY); return; }
     if (busy || mode !== 'scroll') return;
     clearTimeout(scrollTimer); scrollTimer = setTimeout(report, 60);
   }, { passive: true });
   window.addEventListener('resize', function () {
     if (!lastAnchor) return;
     busy = true; clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(function () { afterLayout(lastAnchor); }, 100);
+    resizeTimer = setTimeout(function () { afterLayout(frozenAnchor || lastAnchor); }, 100);
   });
   // Only a short, stationary tap in the centre reveals controls. Keep links,
   // text selection, long press, scrolling and multi-touch with the reader.
   var tap = null, lastScroll = 0;
   window.addEventListener('scroll', function () { lastScroll = Date.now(); }, { passive: true });
   document.addEventListener('touchstart', function (event) {
-    if (event.touches.length !== 1) { tap = null; return; }
+    if (suspended || busy || event.touches.length !== 1) { tap = null; return; }
     var point = event.touches[0];
     tap = { x: point.clientX, y: point.clientY, time: Date.now(), moved: false,
       blocked: !window.getSelection().isCollapsed || Date.now() - lastScroll < 150 ||
@@ -160,7 +169,7 @@
   document.addEventListener('touchcancel', function () { tap = null; }, { passive: true });
   document.addEventListener('touchend', function (event) {
     var start = tap; tap = null;
-    if (!start || start.blocked || start.moved || event.touches.length ||
+    if (suspended || !start || start.blocked || start.moved || event.touches.length ||
         Date.now() - start.time >= 300 || !window.getSelection().isCollapsed) return;
     var point = event.changedTouches[0];
     if (point.clientX > window.innerWidth / 3 && point.clientX < window.innerWidth * 2 / 3 &&
@@ -181,7 +190,7 @@
           config.fraction * Math.max(0, section.offsetHeight - window.innerHeight));
       }
     }
-    requestAnimationFrame(function () { busy = false; report(); });
+    requestAnimationFrame(function () { busy = false; if (suspended) { frozenAnchor = anchor; frozenScrollY = window.scrollY; } document.documentElement.classList.remove("reader-loading"); report(true); });
   }
   var images = Array.from(document.images).map(function (image) {
     return image.complete ? Promise.resolve() : new Promise(function (resolve) { image.onload = image.onerror = resolve; });

@@ -51,4 +51,6 @@
     <item name="add_topic" type="id" />
     <item name="topics_entries" type="id" />
     <item name="topic_notes" type="id" />
+    <item name="reader_loading" type="id" />
+    <item name="hero_search" type="id" />
 </resources>

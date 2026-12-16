@@ -29,7 +29,7 @@ public final class MainActivity extends Activity {
     private String bookId,exportText; private Fb2.Book book;private int chapter,tab;private float fraction;
     private boolean restoring,loading,paneOpen,dirty;
     private String readingAnchor="";
-    private float touchX,touchY; private long touchTime;
+    private float touchX,touchY; private long touchTime;private boolean readerTouchActive;private View readerLoading;
     private PageAnimationView pageAnimation;private ValueAnimator pageAnimator;
     private Bitmap turnPrevious,turnNext;private boolean preparingTurn;private int turnToken;
     private Library.Note editing;private EditText noteTitle,noteBody,structureType;private TextView saveStatus,chapterCount,partLabel,quoteHeroButton,quoteTopicButton;
@@ -178,9 +178,11 @@ public final class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v,String url){return link(Uri.parse(url));}
         });
         web.setOnTouchListener((view,event)->{
+            if(paneOpen||restoring){readerTouchActive=false;return true;}
             if(!"pages".equals(prefs.getString("reader_mode","scroll")))return false;
-            if(event.getActionMasked()==MotionEvent.ACTION_DOWN){touchX=event.getX();touchY=event.getY();touchTime=event.getEventTime();}
-            if(event.getActionMasked()==MotionEvent.ACTION_UP){float dx=event.getX()-touchX,dy=event.getY()-touchY;
+            if(event.getActionMasked()==MotionEvent.ACTION_CANCEL||event.getActionMasked()==MotionEvent.ACTION_POINTER_DOWN){readerTouchActive=false;return false;}
+            if(event.getActionMasked()==MotionEvent.ACTION_DOWN){readerTouchActive=true;touchX=event.getX();touchY=event.getY();touchTime=event.getEventTime();}
+            if(event.getActionMasked()==MotionEvent.ACTION_UP&&readerTouchActive){readerTouchActive=false;float dx=event.getX()-touchX,dy=event.getY()-touchY;
                 boolean corner="curl".equals(prefs.getString("page_animation","none"))&&touchX>view.getWidth()*.6f&&touchY<view.getHeight()*.35f;
                 boolean swipe=event.getEventTime()-touchTime<650&&Math.abs(dx)>d.dp(55)&&Math.abs(dx)>Math.abs(dy)*1.5f;
                 boolean pull=corner&&event.getEventTime()-touchTime<3000&&dx<-d.dp(40)&&dy>-d.dp(30);
@@ -194,7 +196,7 @@ public final class MainActivity extends Activity {
         readingSurface=new FrameLayout(this);readingSurface.addView(web,new FrameLayout.LayoutParams(-1,-1));
         FrameLayout stage=new FrameLayout(this);screen.addView(stage,new LinearLayout.LayoutParams(-1,-1));stage.addView(readingSurface,new FrameLayout.LayoutParams(-1,-1));enterReader(stage,chrome);renderChapter();
     }
-    private void releaseReader(){if(pdfView!=null){pdfView.close();pdfView=null;}if(web!=null){WebView old=web;web=null;if(old.getParent() instanceof ViewGroup)((ViewGroup)old.getParent()).removeView(old);old.stopLoading();old.removeJavascriptInterface("ReaderHost");old.destroy();}}
+    private void releaseReader(){readerLoading=null;readerTouchActive=false;if(pdfView!=null){pdfView.close();pdfView=null;}if(web!=null){WebView old=web;web=null;if(old.getParent() instanceof ViewGroup)((ViewGroup)old.getParent()).removeView(old);old.stopLoading();old.removeJavascriptInterface("ReaderHost");old.destroy();}}
     private Bitmap pageSnapshot(){Bitmap image=Bitmap.createBitmap(web.getWidth(),web.getHeight(),Bitmap.Config.ARGB_8888);Canvas canvas=new Canvas(image);canvas.drawColor(d.bg);web.draw(canvas);return image;}
     private void cancelPageTurn(){
         turnToken++;if(pageAnimator!=null){pageAnimator.cancel();pageAnimator=null;}
@@ -203,7 +205,7 @@ public final class MainActivity extends Activity {
         if(turnPrevious!=null&&!turnPrevious.isRecycled())turnPrevious.recycle();if(turnNext!=null&&turnNext!=turnPrevious&&!turnNext.isRecycled())turnNext.recycle();turnPrevious=null;turnNext=null;
     }
     private void turnPage(int direction){
-        if(web==null||preparingTurn||restoring)return;
+        if(web==null||paneOpen||preparingTurn||restoring)return;
         String effect=prefs.getString("page_animation","none");
         if("none".equals(effect)){web.evaluateJavascript("if(window.Reader)Reader.turn("+direction+")",null);return;}
         final WebView owner=web;final int token=++turnToken;preparingTurn=true;
@@ -235,7 +237,7 @@ public final class MainActivity extends Activity {
         ReaderHost(WebView owner,String id){this.owner=owner;this.id=id;}
         @JavascriptInterface public void position(int current,double progress,String anchor,int page,int pages){
             if(current<0||book==null||current>=book.chapters.size()||Double.isNaN(progress)||Double.isInfinite(progress)||anchor==null||anchor.length()>160)return;
-            handler.post(()->{if(owner!=web||!id.equals(bookId)||loading)return;chapter=current;fraction=(float)Math.max(0,Math.min(1,progress));readingAnchor=anchor;restoring=false;if(!readingStartedMarked){try{library.markReadingStarted(id);readingStartedMarked=true;}catch(Exception e){android.util.Log.e("Chitalka","Reading start save failed",e);}}updateReaderMeta(page,pages);handler.removeCallbacks(savePositionJob);handler.postDelayed(savePositionJob,400);});
+            handler.post(()->{if(owner!=web||!id.equals(bookId)||loading||paneOpen&&!restoring)return;boolean initial=restoring;chapter=current;fraction=(float)Math.max(0,Math.min(1,progress));readingAnchor=anchor;restoring=false;if(initial){applyReaderBlock();final View cover=readerLoading;owner.postVisualStateCallback(0,new WebView.VisualStateCallback(){@Override public void onComplete(long requestId){if(owner==web&&cover==readerLoading&&cover!=null){readingSurface.removeView(cover);readerLoading=null;}}});}if(!readingStartedMarked){try{library.markReadingStarted(id);readingStartedMarked=true;}catch(Exception e){android.util.Log.e("Chitalka","Reading start save failed",e);}}updateReaderMeta(page,pages);handler.removeCallbacks(savePositionJob);handler.postDelayed(savePositionJob,400);});
         }
         @JavascriptInterface public void controls(){handler.post(()->{if(owner==web&&id.equals(bookId))toggleReaderControls();});}
         @JavascriptInterface public void edge(boolean beginning){handler.post(()->{if(owner==web)toast(beginning?"Это начало книги":"Это конец книги");});}
@@ -260,18 +262,25 @@ public final class MainActivity extends Activity {
         }
         return result.toString();
     }
+    private void showReaderLoading(){
+        if(readingSurface==null)return;if(readerLoading!=null)readingSurface.removeView(readerLoading);LinearLayout cover=d.column();cover.setId(R.id.reader_loading);cover.setGravity(Gravity.CENTER);cover.setBackgroundColor(d.bg);cover.setClickable(true);add(cover,new ProgressBar(this),48,48);d.gap(cover,16);TextView label=d.text("Открываем книгу…",16,d.muted);label.setGravity(Gravity.CENTER);add(cover,label,-1,-2);readerLoading=cover;readingSurface.addView(cover,new FrameLayout.LayoutParams(-1,-1));
+    }
+    private void applyReaderBlock(){
+        readerTouchActive=false;if(web!=null){if(paneOpen){web.flingScroll(0,0);if(web.getWidth()>0&&web.getHeight()>0&&web.getLayoutParams().height<0)web.setLayoutParams(new FrameLayout.LayoutParams(web.getWidth(),web.getHeight()));}else if(web.getLayoutParams().height>=0)web.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));web.evaluateJavascript("if(window.Reader)Reader.setSuspended("+paneOpen+")",null);}
+        if(pdfView!=null)pdfView.setReadingBlocked(paneOpen);
+    }
     private void renderChapter(){
-        if(web==null||book==null)return;cancelPageTurn();restoring=true;updateReaderMeta(1,1);
+        if(web==null||book==null)return;cancelPageTurn();showReaderLoading();restoring=true;updateReaderMeta(1,1);
         try{
-            JSONObject config=new JSONObject().put("mode",prefs.getString("reader_mode","scroll")).put("chapter",chapter).put("fraction",fraction).put("anchor",readingAnchor);
+            JSONObject config=new JSONObject().put("mode",prefs.getString("reader_mode","scroll")).put("chapter",chapter).put("fraction",fraction).put("anchor",readingAnchor).put("suspended",paneOpen);
             String style;try(InputStream in=getResources().openRawResource(R.raw.reader_css)){style=Library.read(in);}
             String script;try(InputStream in=getResources().openRawResource(R.raw.reader_js)){script=Library.read(in);}
             String colors=":root{--bg:"+(d.light?"#F4F5F7":"#17191C")+";--ink:"+(d.light?"#252B34":"#E5E8ED")+";--muted:"+(d.light?"#566277":"#AAB5C5")+";--font:"+prefs.getInt("font",20)+"px}";
-            StringBuilder html=new StringBuilder("<!doctype html><html lang='ru'><head><meta name='viewport' content='width=device-width, initial-scale=1'><style>").append(style).append(colors).append("</style></head><body><main id='viewport'><div id='flow'>");
+            StringBuilder html=new StringBuilder("<!doctype html><html class='reader-loading' lang='ru'><head><meta name='viewport' content='width=device-width, initial-scale=1'><style>").append(style).append(colors).append("</style></head><body><main id='viewport'><div id='flow'>");
             for(int i=0;i<book.chapters.size();i++){Fb2.Chapter c=book.chapters.get(i);html.append("<section class='chapter' data-chapter='").append(i).append("'><h1>").append(Fb2.esc(c.title)).append("</h1>").append(keepCompoundWords(c.html)).append("</section>");}
             html.append("</div></main><script>window.readerConfig=").append(config).append(';').append(script).append("</script></body></html>");
             web.loadDataWithBaseURL("https://chitalka.invalid/",html.toString(),"text/html","UTF-8",null);
-        }catch(Exception e){restoring=false;fail("Не удалось показать книгу",e);}
+        }catch(Exception e){restoring=false;if(readerLoading!=null){readingSurface.removeView(readerLoading);readerLoading=null;}fail("Не удалось показать книгу",e);}
     }
     private void goChapter(int index){
         if(index<0||index>=book.chapters.size()){toast(index<0?"Это начало книги":"Это последняя глава");return;}
@@ -318,12 +327,12 @@ public final class MainActivity extends Activity {
     private void switchTheme(){flushNote();savePosition();hideKeyboard();boolean reading=bookId!=null;String id=bookId;prefs.edit().putBoolean("light",!d.light).apply();buildRoot();if(reading){bookId=id;showReader();}else showLibrary();}
 
     private void showPane(){
-        if(book==null)return;if(readerActive)setReaderControls(false);if(archived()){if(paneOpen)showNoteList();else showSavedNotebook();return;}cancelPageTurn();if(paneOpen){showNoteList();return;}paneOpen=true;
+        if(book==null)return;if(readerActive)setReaderControls(false);if(archived()){if(paneOpen)showNoteList();else showSavedNotebook();return;}cancelPageTurn();savePosition();if(paneOpen){showNoteList();return;}paneOpen=true;applyReaderBlock();
         paneLayer=new FrameLayout(this);root.addView(paneLayer,new FrameLayout.LayoutParams(-1,-1));View shade=new View(this);shade.setBackgroundColor(0x88000000);shade.setOnClickListener(v->closePane());paneLayer.addView(shade,new FrameLayout.LayoutParams(-1,-1));
         pane=d.column();pane.setPadding(d.dp(16),0,d.dp(16),d.dp(12));pane.setBackgroundColor(d.panel);pane.setElevation(d.dp(12));pane.setClickable(true);FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(paneWidth(),-1,Gravity.END);paneLayer.addView(pane,lp);showNoteList();
     }
     private int paneWidth(){return Math.min(d.dp(560),(int)(getResources().getDisplayMetrics().widthPixels*.9f));}
-    private void closePane(){relationsHeroId=null;topicDetailsId=null;if(archived()){showLibrary();return;}flushNote();hideKeyboard();if(paneLayer!=null)root.removeView(paneLayer);paneOpen=false;editing=null;if(readerActive)setReaderControls(false);}
+    private void closePane(){relationsHeroId=null;topicDetailsId=null;if(archived()){showLibrary();return;}flushNote();hideKeyboard();if(paneLayer!=null)root.removeView(paneLayer);paneOpen=false;editing=null;applyReaderBlock();if(readerActive)setReaderControls(false);}
     private LinearLayout paneHeader(String title,Runnable back){LinearLayout row=d.row();TextView label=d.title(title,23);weighted(row,label);add(row,d.icon(back==null?"close":"back",back==null?"Закрыть конспект":"Назад к записям",back==null?this::closePane:back),44,52);add(pane,row,-1,64);return row;}
     private void showNoteList(){
         flushNote();relationsHeroId=null;topicDetailsId=null;editing=null;if(pane==null)return;pane.removeAllViews();paneHeader("Конспект",null);TextView sub=d.text(book.title,12,d.muted);sub.setMaxLines(2);pane.addView(sub);d.gap(pane,16);
@@ -372,7 +381,7 @@ public final class MainActivity extends Activity {
         LinearLayout form=pane;if(n.type.equals("quote")||n.type.equals("thought")){ScrollView scroll=new ScrollView(this);scroll.setId(R.id.quote_editor_scroll);scroll.setFillViewport(true);pane.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));form=d.column();scroll.addView(form,new ScrollView.LayoutParams(-1,-2));}
         saveStatus=d.text("Сохранено на устройстве",11,d.muted);form.addView(saveStatus);d.gap(form,12);
         structureType=null;quoteHeroButton=null;quoteTopicButton=null;if(n.type.equals("section")||n.type.equals("part")||n.type.equals("chapter")){form.addView(d.text("Структурный тип",12,d.muted));LinearLayout typeRow=d.row();structureType=d.edit("Тип записи",1);structureType.setId(R.id.structure_type);structureType.setSingleLine();structureType.setText(n.structureType.isEmpty()?Library.typeLabel(n.type):n.structureType);typeRow.addView(structureType,new LinearLayout.LayoutParams(0,d.dp(52),1));View choose=d.icon("next","Выбрать тип записи",this::chooseEditorStructureType);choose.setId(R.id.choose_structure_type);add(typeRow,choose,44,52);add(form,typeRow,-1,52);d.gap(form,8);}
-        noteTitle=d.edit(n.type.equals("hero")?"Имя героя":n.type.equals("section")?"Наименование, включая нумерацию":"Название",1);noteTitle.setId(R.id.note_title);noteTitle.setMaxLines(2);noteTitle.setText(n.title);add(form,noteTitle,-1,58);d.gap(form,10);
+        noteTitle=n.type.equals("hero")?heroNameField(n):d.edit(n.type.equals("section")?"Наименование, включая нумерацию":"Название",1);noteTitle.setId(R.id.note_title);noteTitle.setMaxLines(2);noteTitle.setText(n.title);add(form,noteTitle,-1,58);d.gap(form,10);
         if(!n.type.equals("hero")&&!n.type.equals("thought")){Library.Note parent=n.parent==null?null:library.note(n.parent);TextView hierarchy=d.button(parent==null?"Раздел: общие записи":"Раздел: "+parent.label(),false,this::chooseParent);hierarchy.setMaxLines(1);hierarchy.setEllipsize(TextUtils.TruncateAt.END);add(form,hierarchy,-1,42);d.gap(form,8);}
         if(n.type.equals("thought")){addTopicButton(form,n);}
         LinearLayout sourceRow=d.row();boolean linked=!paper()&&n.source>=0&&n.source<book.chapters.size();TextView source=d.text(n.type.equals("thought")?"Моя мысль":linked?"Источник: "+book.chapters.get(n.source).title:(paper()||pdf())&&n.source>0?"Источник: страница "+n.source:"Источник: вся книга",11,d.silver);source.setMaxLines(2);source.setEllipsize(TextUtils.TruncateAt.END);if(linked&&!archived()&&!n.type.equals("thought"))source.setOnClickListener(v->{int target=editing.source;closePane();goChapter(target);});if(pdf()&&!archived()&&n.source>0&&!n.type.equals("thought"))source.setOnClickListener(v->{int page=n.source;closePane();if(pdfView!=null)pdfView.showPage(page);});weighted(sourceRow,source);add(sourceRow,d.icon("trash","Удалить запись",()->deleteNote(editing)),44,44);add(form,sourceRow,-1,48);d.gap(form,8);
@@ -453,9 +462,21 @@ public final class MainActivity extends Activity {
         pane.addView(d.text("Нажмите на связь, чтобы изменить описание",11,d.muted));
     }
     private void chooseRelatedHero(String heroId){
-        Library.Note hero=library.note(heroId);if(hero==null)return;List<Library.Note> candidates=new ArrayList<>();List<String> names=new ArrayList<>();for(Library.Note n:library.notes(hero.book))if(n.type.equals("hero")&&!n.id.equals(heroId)){candidates.add(n);names.add(n.label()+(library.heroRelationBetween(heroId,n.id)==null?"":" · связь уже есть"));}
-        if(candidates.isEmpty()){toast("Сначала добавьте ещё одного героя в конспект этой книги.");return;}
-        new AlertDialog.Builder(dialogContext()).setTitle("Связать с героем").setItems(names.toArray(new String[0]),(dialog,index)->{Library.Note other=candidates.get(index);Library.HeroRelation existing=library.heroRelationBetween(heroId,other.id);editHeroRelation(heroId,other.id,existing==null?null:existing.id);}).setNegativeButton("Отмена",null).show();
+        Library.Note hero=library.note(heroId);if(hero==null)return;List<Library.Note> candidates=library.heroes(hero.book,"name",false);candidates.removeIf(n->n.id.equals(heroId));if(candidates.isEmpty()){toast("Сначала добавьте ещё одного героя в конспект этой книги.");return;}
+        LinearLayout box=d.column();box.setPadding(d.dp(20),d.dp(8),d.dp(20),d.dp(8));EditText search=d.edit("Первые буквы имени героя",1);search.setId(R.id.hero_search);search.setSingleLine();add(box,search,-1,56);d.gap(box,8);ListView list=new ListView(this);add(box,list,-1,220);TextView empty=d.text("Героев с таким началом имени нет",14,d.muted);box.addView(empty);list.setEmptyView(empty);
+        List<Library.Note> matches=new ArrayList<>();ArrayAdapter<String> adapter=heroLabels(new ArrayList<>());list.setAdapter(adapter);Runnable filter=()->{matches.clear();adapter.clear();String prefix=heroPrefix(search.getText().toString());for(Library.Note n:candidates)if(heroPrefix(n.label()).startsWith(prefix)){matches.add(n);adapter.add(n.label()+(library.heroRelationBetween(heroId,n.id)==null?"":" · связь уже есть"));}adapter.notifyDataSetChanged();};search.addTextChangedListener(watch(filter));filter.run();
+        AlertDialog dialog=new AlertDialog.Builder(dialogContext()).setTitle("Связать с героем").setView(box).setNegativeButton("Отмена",null).create();list.setOnItemClickListener((parent,view,index,id)->{Library.Note other=matches.get(index);Library.HeroRelation existing=library.heroRelationBetween(heroId,other.id);dialog.dismiss();editHeroRelation(heroId,other.id,existing==null?null:existing.id);});dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);dialog.show();
+    }
+    private static String heroPrefix(String value){return value.trim().replaceAll("[\\s\\p{Z}]+"," ").toLowerCase(new Locale("ru"));}
+    private ArrayAdapter<String> heroLabels(List<String> names){return new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,names){@Override public View getView(int pos,View recycled,ViewGroup parent){TextView label=d.text(getItem(pos),16,d.text);label.setPadding(d.dp(12),d.dp(12),d.dp(12),d.dp(12));label.setMinHeight(d.dp(48));label.setBackgroundColor(d.panel);return label;}@Override public View getDropDownView(int pos,View recycled,ViewGroup parent){return getView(pos,recycled,parent);}};}
+    private AutoCompleteTextView heroNameField(Library.Note note){
+        AutoCompleteTextView field=d.autoEdit("Имя героя");field.setThreshold(1);field.setSingleLine();field.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS);field.setDropDownBackgroundDrawable(d.surface(d.panel));List<String> names=new ArrayList<>();Set<String> seen=new HashSet<>();for(Library.Note n:library.heroes(note.book,"name",false))if(!n.id.equals(note.id)&&!n.title.trim().isEmpty()&&seen.add(heroPrefix(n.title)))names.add(n.title);
+        ArrayAdapter<String> labels=heroLabels(new ArrayList<>());field.setAdapter(new PrefixNamesAdapter(names,labels));return field;
+    }
+    private final class PrefixNamesAdapter extends BaseAdapter implements Filterable {
+        final List<String> all;final ArrayAdapter<String> visible;PrefixNamesAdapter(List<String> names,ArrayAdapter<String> rows){all=new ArrayList<>(names);visible=rows;}
+        public int getCount(){return visible.getCount();}public String getItem(int index){return visible.getItem(index);}public long getItemId(int index){return index;}public View getView(int index,View row,ViewGroup parent){return visible.getView(index,row,parent);}
+        public Filter getFilter(){return new Filter(){protected FilterResults performFiltering(CharSequence query){List<String> names=new ArrayList<>();String prefix=heroPrefix(query==null?"":query.toString());if(!prefix.isEmpty())for(String name:all)if(heroPrefix(name).startsWith(prefix))names.add(name);FilterResults result=new FilterResults();result.values=names;result.count=names.size();return result;}@SuppressWarnings("unchecked") protected void publishResults(CharSequence query,FilterResults results){visible.setNotifyOnChange(false);visible.clear();visible.addAll((List<String>)results.values);visible.notifyDataSetChanged();notifyDataSetChanged();}};}
     }
     private void editHeroRelation(String heroId,String otherId,String relationId){
         Library.Note hero=library.note(heroId),other=library.note(otherId);Library.HeroRelation relation=relationId==null?null:library.heroRelation(relationId);if(hero==null||other==null)return;if(relationId!=null&&relation==null){toast("Связь уже удалена");showHeroRelations(heroId);return;}

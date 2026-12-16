@@ -26,3 +26,5 @@ html.paged, .paged body { overflow: hidden; height: 100%; overscroll-behavior: n
   column-gap: 44px; column-fill: auto; will-change: transform; }
 .paged section.chapter + section.chapter { margin-top: 0; break-before: column; }
 .paged img { max-height: calc(100vh - 76px); break-inside: avoid; }
+
+.reader-loading #viewport { visibility: hidden; }

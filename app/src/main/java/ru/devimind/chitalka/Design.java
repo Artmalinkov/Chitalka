@@ -25,7 +25,9 @@ final class Design {
     }
     TextView button(String label,boolean primary,Runnable action){TextView v=title(label,14);v.setTextColor(primary?c("#17191C"):text);v.setGravity(Gravity.CENTER);v.setPadding(dp(12),dp(8),dp(12),dp(8));v.setMinHeight(dp(48));v.setBackground(buttonBackground(primary));v.setContentDescription(label);v.setOnClickListener(w->action.run());v.setFocusable(true);return v;}
     View icon(String name,String label,Runnable action){Icon v=new Icon(name);v.setContentDescription(label);v.setBackground(new RippleDrawable(ColorStateList.valueOf(c(light?"#18000000":"#20FFFFFF")),null,surface(Color.WHITE)));v.setOnClickListener(w->action.run());v.setFocusable(true);v.setMinimumWidth(dp(44));v.setMinimumHeight(dp(44));return v;}
-    EditText edit(String hint,int lines){EditText v=new EditText(a);v.setTextColor(text);v.setHintTextColor(muted);v.setTextSize(16);v.setHint(hint);v.setPadding(dp(12),dp(12),dp(12),dp(12));v.setGravity(Gravity.TOP|Gravity.START);v.setBackground(surface(field));v.setMinLines(lines);v.setSelectAllOnFocus(false);return v;}
+    EditText edit(String hint,int lines){return styleEdit(new EditText(a),hint,lines);}
+    AutoCompleteTextView autoEdit(String hint){return styleEdit(new AutoCompleteTextView(a),hint,1);}
+    private <T extends EditText> T styleEdit(T v,String hint,int lines){v.setTextColor(text);v.setHintTextColor(muted);v.setTextSize(16);v.setHint(hint);v.setPadding(dp(12),dp(12),dp(12),dp(12));v.setGravity(Gravity.TOP|Gravity.START);v.setBackground(surface(field));v.setMinLines(lines);v.setSelectAllOnFocus(false);return v;}
     void gap(LinearLayout layout,int height){layout.addView(new View(a),new LinearLayout.LayoutParams(1,dp(height)));}
     View divider(){View v=new View(a);v.setBackgroundColor(line);v.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(1)));return v;}
     private final class Icon extends View {
