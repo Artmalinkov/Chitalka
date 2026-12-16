@@ -19,4 +19,5 @@
     <instrumentation android:name="ru.devimind.chitalka.checks.NotebookSortChecks" android:targetPackage="ru.devimind.chitalka" />
     <instrumentation android:name="ru.devimind.chitalka.checks.QuoteLegacySeed" android:targetPackage="ru.devimind.chitalka" />
     <instrumentation android:name="ru.devimind.chitalka.checks.QuoteLinksChecks" android:targetPackage="ru.devimind.chitalka" />
+    <instrumentation android:name="ru.devimind.chitalka.checks.TopicsThoughtsChecks" android:targetPackage="ru.devimind.chitalka" />
 </manifest>

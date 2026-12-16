@@ -44,4 +44,11 @@
     <item name="quote_topic" type="id" />
     <item name="quote_topic_name" type="id" />
     <item name="quote_editor_scroll" type="id" />
+    <item name="thought_topic" type="id" />
+    <item name="thought_source" type="id" />
+    <item name="thought_source_choose" type="id" />
+    <item name="thought_source_page" type="id" />
+    <item name="add_topic" type="id" />
+    <item name="topics_entries" type="id" />
+    <item name="topic_notes" type="id" />
 </resources>

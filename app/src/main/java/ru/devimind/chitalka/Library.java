@@ -179,6 +179,23 @@ public final class Library extends SQLiteOpenHelper {
     private void updateQuoteLink(String quote,String column,String value){ContentValues values=new ContentValues();if(value==null)values.putNull(column);else values.put(column,value);values.put("updated",System.currentTimeMillis());getWritableDatabase().update("notes",values,"id=?",new String[]{quote});}
     public void linkQuoteHero(String quote,String hero){Note target=requireQuote(quote);if(hero!=null){Note person=note(hero);if(person==null||!"hero".equals(person.type)||!target.book.equals(person.book))throw new IllegalArgumentException("Выберите героя из этой книги");}updateQuoteLink(quote,"quote_hero_id",hero);}
     public void linkQuoteTopic(String quote,String topic){requireQuote(quote);if(topic!=null&&quoteTopic(topic)==null)throw new IllegalArgumentException("Тема не найдена");updateQuoteLink(quote,"quote_topic_id",topic);}
+    /** Topics are shared by quotes and thoughts; the existing nullable FK retains older links. */
+    public void linkNoteTopic(String id,String topic){Note n=note(id);if(n==null||!("quote".equals(n.type)||"thought".equals(n.type)))throw new IllegalArgumentException("Выберите цитату или мысль");if(topic!=null&&quoteTopic(topic)==null)throw new IllegalArgumentException("Тема не найдена");updateQuoteLink(id,"quote_topic_id",topic);}
+    public List<Note> topicNotes(String topic){List<Note> rows=new ArrayList<>();if(topic==null)return rows;try(Cursor c=getReadableDatabase().rawQuery("SELECT "+NOTE_COLUMNS+" FROM notes WHERE quote_topic_id=? AND type IN ('quote','thought') ORDER BY created DESC,position DESC,id",new String[]{topic})){while(c.moveToNext())rows.add(new Note(c));}return rows;}
+    public void linkThoughtSource(String id,int source,String section){
+        Note n=note(id);if(n==null||!"thought".equals(n.type))throw new IllegalArgumentException("Выберите мысль");BookRow row=book(n.book);if(source< -1)throw new IllegalArgumentException("Проверьте место в книге");
+        if(section!=null){Note parent=note(section);if(parent==null||!n.book.equals(parent.book)||!("part".equals(parent.type)||"section".equals(parent.type)||"chapter".equals(parent.type)))throw new IllegalArgumentException("Выберите раздел этой книги");}
+        if((row.paper()||row.pdf())&&row.total>0&&source>row.total)throw new IllegalArgumentException("Страница превышает объём книги");
+        if(!row.paper()&&!row.pdf()&&source>=0){try{if(source>=load(n.book).chapters.size())throw new IllegalArgumentException("Глава не найдена");}catch(IllegalArgumentException error){throw error;}catch(Exception error){throw new IllegalArgumentException("Не удалось проверить главу книги",error);}}
+        n.source=source;n.parent=section;save(n);
+    }
+    public String sourceLabel(Note n,Fb2.Book content){
+        List<String> labels=new ArrayList<>();String parent=n.parent;Set<String> seen=new HashSet<>();
+        while(parent!=null&&seen.add(parent)){Note section=note(parent);if(section==null||!n.book.equals(section.book))break;labels.add(0,section.label());parent=section.parent;}
+        BookRow row=book(n.book);if(row!=null&&(row.paper()||row.pdf())){if(n.source>0)labels.add("страница "+n.source);}
+        else if(content!=null&&n.source>=0&&n.source<content.chapters.size()){Fb2.Chapter c=content.chapters.get(n.source);String title=c.part.isEmpty()?c.title:c.part+" | "+c.title;labels.add(title);}
+        return labels.isEmpty()?"Вся книга":String.join(" | ",labels);
+    }
     private static final String RELATION_COLUMNS="id,book_id,hero_a,hero_b,description";
     public List<HeroRelation> heroRelations(String hero){List<HeroRelation> rows=new ArrayList<>();try(Cursor c=getReadableDatabase().rawQuery("SELECT "+RELATION_COLUMNS+" FROM hero_relations WHERE hero_a=? OR hero_b=? ORDER BY updated DESC,id",new String[]{hero,hero})){while(c.moveToNext())rows.add(new HeroRelation(c));}return rows;}
     public List<HeroRelation> bookHeroRelations(String book){List<HeroRelation> rows=new ArrayList<>();try(Cursor c=getReadableDatabase().rawQuery("SELECT "+RELATION_COLUMNS+" FROM hero_relations WHERE book_id=? ORDER BY updated DESC,id",new String[]{book})){while(c.moveToNext())rows.add(new HeroRelation(c));}return rows;}
@@ -204,10 +221,11 @@ public final class Library extends SQLiteOpenHelper {
     private void append(StringBuilder s,Note n,int level,Fb2.Book book){
         for(int i=0;i<level;i++)s.append('#');s.append(' ').append(n.label().replace('\n',' ')).append("\n\n");
         if(n.type.equals("quote")){for(String line:n.body.split("\n",-1))s.append("> ").append(line).append('\n');}else s.append(n.body).append('\n');
-        if(n.type.equals("quote")){Note hero=n.quoteHero==null?null:note(n.quoteHero);QuoteTopic topic=quoteTopic(n.quoteTopic);if(hero!=null)s.append("\n**Герой:** ").append(markdownInline(hero.label())).append('\n');if(topic!=null)s.append("\n**Тема:** ").append(markdownInline(topic.title)).append('\n');}
-        BookRow row=book(n.book);if(row!=null&&(row.paper()||row.pdf())&&n.source>0)s.append("\n_Источник: страница ").append(n.source).append("_\n");
+        if(n.type.equals("quote")||n.type.equals("thought")){Note hero=!n.type.equals("quote")||n.quoteHero==null?null:note(n.quoteHero);QuoteTopic topic=quoteTopic(n.quoteTopic);if(hero!=null)s.append("\n**Герой:** ").append(markdownInline(hero.label())).append('\n');if(topic!=null)s.append("\n**Тема:** ").append(markdownInline(topic.title)).append('\n');}
+        if(n.type.equals("thought")){BookRow origin=book(n.book);s.append("\n[Книга: ").append(markdownInline(origin==null?book.title:origin.label())).append("](chitalka://book/").append(n.book).append(") · [").append(markdownInline(sourceLabel(n,book))).append("](chitalka://note/").append(n.id).append("/source)\n");}
+        else {BookRow row=book(n.book);if(row!=null&&(row.paper()||row.pdf())&&n.source>0)s.append("\n_Источник: страница ").append(n.source).append("_\n");
         else if(n.source>=0&&n.source<book.chapters.size())s.append("\n_Источник: ").append(book.chapters.get(n.source).part).append(" · ").append(book.chapters.get(n.source).title).append("_\n");
-        s.append('\n');
+        }s.append('\n');
     }
     private static String markdownInline(String value){return value.replace("\\","\\\\").replace("*","\\*").replace("_","\\_").replace("[","\\[").replace("]","\\]").replace('\r',' ').replace('\n',' ');}
 }
