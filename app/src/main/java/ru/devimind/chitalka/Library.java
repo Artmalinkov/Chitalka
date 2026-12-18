@@ -159,9 +159,37 @@ public final class Library extends SQLiteOpenHelper {
     public List<Note> orderedNotes(String book){List<Note> all=notes(book),ordered=new ArrayList<>();Set<String> seen=new HashSet<>();for(Note n:all)if(n.parent==null)orderNote(n,all,ordered,seen);for(Note n:all)orderNote(n,all,ordered,seen);return ordered;}
     private void orderNote(Note n,List<Note> all,List<Note> ordered,Set<String> seen){if(!seen.add(n.id))return;ordered.add(n);for(Note child:all)if(n.id.equals(child.parent))orderNote(child,all,ordered,seen);}
     public Note add(String book,String type,int source,String text){
-        String id=UUID.randomUUID().toString();ContentValues v=new ContentValues();v.put("id",id);v.put("book_id",book);v.put("type",type);v.put("title","");v.put("body",text);v.put("source",source);long now=System.currentTimeMillis();v.put("updated",now);v.put("created",now);
+        return insertNote(book,type,source,"",text);
+    }
+    private Note insertNote(String book,String type,int source,String title,String text){
+        String id=UUID.randomUUID().toString();ContentValues v=new ContentValues();v.put("id",id);v.put("book_id",book);v.put("type",type);v.put("title",title);v.put("body",text);v.put("source",source);long now=System.currentTimeMillis();v.put("updated",now);v.put("created",now);
         try(Cursor c=getReadableDatabase().rawQuery("SELECT COALESCE(MAX(position),0)+1 FROM notes WHERE book_id=?",new String[]{book})){c.moveToFirst();v.put("position",c.getInt(0));}
         getWritableDatabase().insertOrThrow("notes",null,v);return note(id);
+    }
+    private static final java.util.regex.Pattern HERO_SPACES=java.util.regex.Pattern.compile("[\\s\\p{Z}]+");
+    private static String cleanHeroName(String value){return HERO_SPACES.matcher(value).replaceAll(" ").trim();}
+    static String heroNameKey(String value){return cleanHeroName(value).toLowerCase(Locale.ROOT);}
+
+    public Note findOrAddHero(String book,String value){
+        String name=cleanHeroName(value);
+        if(name.isEmpty())throw new IllegalArgumentException("Введите имя героя");
+        String key=heroNameKey(name);
+        SQLiteDatabase db=getWritableDatabase();
+        db.beginTransaction();
+        try{
+            Note hero=null;
+            try(Cursor matches=db.rawQuery("SELECT "+NOTE_COLUMNS+" FROM notes WHERE book_id=? AND type='hero' ORDER BY position,id",new String[]{book})){
+                while(matches.moveToNext()){
+                    if(key.equals(heroNameKey(matches.getString(3)))){
+                        hero=new Note(matches);
+                        break;
+                    }
+                }
+            }
+            if(hero==null)hero=insertNote(book,"hero",-1,name,"");
+            db.setTransactionSuccessful();
+            return hero;
+        }finally{db.endTransaction();}
     }
     public Note addSection(String book,String title){
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();try{Note n=add(book,"section",-1,"");n.title=title;save(n);db.setTransactionSuccessful();return n;}finally{db.endTransaction();}

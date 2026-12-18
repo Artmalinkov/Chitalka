@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
     private float touchX,touchY; private long touchTime;private boolean readerTouchActive;private View readerLoading;
     private PageAnimationView pageAnimation;private ValueAnimator pageAnimator;
     private Bitmap turnPrevious,turnNext;private boolean preparingTurn;private int turnToken;
-    private Library.Note editing;private EditText noteTitle,noteBody,structureType;private TextView saveStatus,chapterCount,partLabel,quoteHeroButton,quoteTopicButton;
+    private Library.Note editing;private AutoCompleteTextView newHeroName;private EditText noteTitle,noteBody,structureType;private TextView saveStatus,chapterCount,partLabel,quoteHeroButton,quoteTopicButton;
     private BookDetailsForm detailsForm;private String pendingBookId;private int openToken;private boolean readingStartedMarked;
     private String topicDetailsId;private String coverBookId;private String relationsHeroId;private PdfReaderView pdfView;
     private boolean readerActive,readerControlsVisible;private View readerHeader;
@@ -47,7 +47,7 @@ public final class MainActivity extends Activity {
     private final Runnable savePositionJob=()->savePosition();
 
     @Override public void onCreate(Bundle state){super.onCreate(state);library=new Library(this);prefs=getSharedPreferences("settings",MODE_PRIVATE);structureTypes=new StructureTypes(prefs);exportText=prefs.getString("pending_export","");if(state!=null){tab=state.getInt("tab",0);coverBookId=state.getString("cover_book");}buildRoot();if(state==null&&handleNotebookLink(getIntent()))return;
-        if(state!=null&&state.getString("book")!=null){String editor=state.getString("editing");boolean open=state.getBoolean("pane");openBook(state.getString("book"),()->{if(open){showPane();String relationHero=state.getString("relations_hero");if(relationHero!=null)showHeroRelations(relationHero);else if(editor!=null)openEditor(library.note(editor));else if(state.getString("topic_details")!=null)showTopicDetails(state.getString("topic_details"));}});}else if(state!=null&&state.getString("details")!=null)showBookDetails(state.getString("details"));else showLibrary();}
+        if(state!=null&&state.getString("book")!=null){String editor=state.getString("editing");boolean open=state.getBoolean("pane");openBook(state.getString("book"),()->{if(open){showPane();String relationHero=state.getString("relations_hero");if(relationHero!=null)showHeroRelations(relationHero);else if(editor!=null)openEditor(library.note(editor));else if(state.containsKey("new_hero_name"))showNewHero(state.getString("new_hero_name"));else if(state.getString("topic_details")!=null)showTopicDetails(state.getString("topic_details"));}});}else if(state!=null&&state.getString("details")!=null)showBookDetails(state.getString("details"));else showLibrary();}
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);handleNotebookLink(intent);}
     private boolean handleNotebookLink(Intent intent){
         Uri uri=intent==null?null:intent.getData();if(uri==null||!"chitalka".equals(uri.getScheme()))return false;List<String> path=uri.getPathSegments();
@@ -63,7 +63,7 @@ public final class MainActivity extends Activity {
             WindowInsetsController controller=getWindow().getInsetsController();if(controller!=null)controller.setSystemBarsAppearance(d.light?WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS:0,WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
         }else{root.setFitsSystemWindows(true);getWindow().setStatusBarColor(d.bg);getWindow().setNavigationBarColor(d.bg);}
     }
-    private LinearLayout frame(){readerActive=false;readerControlsVisible=false;readerHeader=null;applyReaderWindow();root.removeAllViews();screen=d.column();screen.setBackgroundColor(d.bg);root.addView(screen,new FrameLayout.LayoutParams(-1,-1));return screen;}
+    private LinearLayout frame(){newHeroName=null;readerActive=false;readerControlsVisible=false;readerHeader=null;applyReaderWindow();root.removeAllViews();screen=d.column();screen.setBackgroundColor(d.bg);root.addView(screen,new FrameLayout.LayoutParams(-1,-1));return screen;}
     private void applyReaderWindow(){
         if(Build.VERSION.SDK_INT>=30){WindowInsetsController controller=getWindow().getInsetsController();if(controller!=null){controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);if(readerActive)controller.hide(WindowInsets.Type.systemBars());else controller.show(WindowInsets.Type.systemBars());}if(root!=null)root.requestApplyInsets();}
         else{getWindow().getDecorView().setSystemUiVisibility(readerActive?View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION:View.SYSTEM_UI_FLAG_VISIBLE);if(root!=null){root.setFitsSystemWindows(!readerActive);if(readerActive)root.setPadding(0,0,0,0);}}
@@ -332,10 +332,10 @@ public final class MainActivity extends Activity {
         pane=d.column();pane.setPadding(d.dp(16),0,d.dp(16),d.dp(12));pane.setBackgroundColor(d.panel);pane.setElevation(d.dp(12));pane.setClickable(true);FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(paneWidth(),-1,Gravity.END);paneLayer.addView(pane,lp);showNoteList();
     }
     private int paneWidth(){return Math.min(d.dp(560),(int)(getResources().getDisplayMetrics().widthPixels*.9f));}
-    private void closePane(){relationsHeroId=null;topicDetailsId=null;if(archived()){showLibrary();return;}flushNote();hideKeyboard();if(paneLayer!=null)root.removeView(paneLayer);paneOpen=false;editing=null;applyReaderBlock();if(readerActive)setReaderControls(false);}
+    private void closePane(){newHeroName=null;relationsHeroId=null;topicDetailsId=null;if(archived()){showLibrary();return;}flushNote();hideKeyboard();if(paneLayer!=null)root.removeView(paneLayer);paneOpen=false;editing=null;applyReaderBlock();if(readerActive)setReaderControls(false);}
     private LinearLayout paneHeader(String title,Runnable back){LinearLayout row=d.row();TextView label=d.title(title,23);weighted(row,label);add(row,d.icon(back==null?"close":"back",back==null?"Закрыть конспект":"Назад к записям",back==null?this::closePane:back),44,52);add(pane,row,-1,64);return row;}
     private void showNoteList(){
-        flushNote();relationsHeroId=null;topicDetailsId=null;editing=null;if(pane==null)return;pane.removeAllViews();paneHeader("Конспект",null);TextView sub=d.text(book.title,12,d.muted);sub.setMaxLines(2);pane.addView(sub);d.gap(pane,16);
+        flushNote();newHeroName=null;relationsHeroId=null;topicDetailsId=null;editing=null;if(pane==null)return;pane.removeAllViews();paneHeader("Конспект",null);TextView sub=d.text(book.title,12,d.muted);sub.setMaxLines(2);pane.addView(sub);d.gap(pane,16);
         String[] names={"Записи","Герои","Цитаты","Мои мысли","Структура","Темы"};int[][] rows={{4,0,1},{2,3,5}};
         for(int[] row:rows){LinearLayout tabs=d.row();for(int t:row){TextView b=d.text(names[t],13,tab==t?d.text:d.muted);b.setContentDescription(names[t]);b.setGravity(Gravity.CENTER);b.setPadding(d.dp(4),d.dp(8),d.dp(4),d.dp(8));if(tab==t)b.setBackground(d.surface(d.field));b.setOnClickListener(v->{tab=t;hideKeyboard();showNoteList();});tabs.addView(b,new LinearLayout.LayoutParams(0,d.dp(44),1));}pane.addView(tabs);d.gap(pane,4);}d.gap(pane,10);
         if(tab==5){showTopics();return;}
@@ -364,7 +364,44 @@ public final class MainActivity extends Activity {
         String prefix=NOTE_SORT_PREFIXES[tab],current=prefs.getString(prefix+"_sort","added");int selected="name".equals(current)?1:0;
         new AlertDialog.Builder(dialogContext()).setTitle(NOTE_SORT_TITLES[tab]).setSingleChoiceItems(NOTE_SORT_LABELS,selected,(dialog,which)->{if(!NOTE_SORT_FIELDS[which].equals(current))prefs.edit().putString(prefix+"_sort",NOTE_SORT_FIELDS[which]).putBoolean(prefix+"_desc",which==0).apply();dialog.dismiss();showNoteList();}).setNegativeButton("Отмена",null).show();
     }
-    private void addNoteDialog(){if(tab==0||tab==4){chooseStructureType(name->createNote(name.equals("Часть")?"part":name.equals("Глава")?"chapter":"section","",name));return;}createNote(tab==1?"hero":tab==2?"quote":"thought","");}
+    private void addNoteDialog(){if(tab==1){showNewHero("");return;}if(tab==0||tab==4){chooseStructureType(name->createNote(name.equals("Часть")?"part":name.equals("Глава")?"chapter":"section","",name));return;}createNote(tab==2?"quote":"thought","");}
+    private void showNewHero(String name){
+        flushNote();
+        if(dirty)return;
+        editing=null;
+        pane.removeAllViews();
+        paneHeader("Добавить героя",()->{hideKeyboard();showNoteList();});
+        AutoCompleteTextView field=heroNameField(bookId,null);
+        newHeroName=field;
+        field.setId(R.id.note_title);
+        field.setText(name,false);
+        field.setSelection(field.length());
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        add(pane,field,-1,58);
+        pane.addView(new View(this),new LinearLayout.LayoutParams(-1,0,1));
+        Runnable confirm=()->openNamedHero(field);
+        add(pane,d.button("Продолжить",true,confirm),-1,48);
+        field.setOnItemClickListener((parent,view,position,id)->confirm.run());
+        field.setOnEditorActionListener((view,action,event)->{
+            if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_DONE)return false;
+            confirm.run();
+            return true;
+        });
+        field.requestFocus();
+        field.post(()->{
+            if(newHeroName==field)((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(field,InputMethodManager.SHOW_IMPLICIT);
+        });
+    }
+    private void openNamedHero(AutoCompleteTextView field){
+        if(newHeroName!=field)return;
+        try{
+            Library.Note hero=library.findOrAddHero(bookId,field.getText().toString());
+            field.dismissDropDown();
+            hideKeyboard();
+            openEditor(hero);
+        }catch(IllegalArgumentException e){field.setError(e.getMessage());}
+        catch(Exception e){fail("Не удалось открыть карточку героя",e);}
+    }
     private void chooseStructureType(java.util.function.Consumer<String> chosen){
         hideKeyboard();List<String> values=structureTypes.all();List<String> labels=new ArrayList<>(values);labels.add("Свой вариант");
         new AlertDialog.Builder(dialogContext()).setTitle("Тип записи").setItems(labels.toArray(new String[0]),(dialog,index)->{if(index<values.size())chosen.accept(values.get(index));else customStructureType(chosen);}).setNegativeButton("Отмена",null).show();
@@ -377,11 +414,11 @@ public final class MainActivity extends Activity {
     private void createNote(String type,String text){createNote(type,text,"");}
     private void createNote(String type,String text,String structureName){try{Library.Note n=library.add(bookId,type,archived()?-1:type.equals("hero")||type.equals("part")||type.equals("section")?-1:(paper()||pdf())?library.book(bookId).page:chapter,text);if(!structureName.isEmpty()){n.structureType=structureName;library.save(n);}tab=type.equals("hero")?1:type.equals("quote")?2:type.equals("thought")?3:0;if(!paneOpen)showPane();openEditor(n);}catch(Exception e){fail("Не удалось создать запись",e);}}
     private void openEditor(Library.Note n){
-        if(n==null)return;flushNote();relationsHeroId=null;topicDetailsId=null;editing=n;dirty=false;pane.removeAllViews();paneHeader(n.structureType.isEmpty()?Library.typeLabel(n.type):n.structureType,this::showNoteList);
+        if(n==null)return;flushNote();newHeroName=null;relationsHeroId=null;topicDetailsId=null;editing=n;dirty=false;pane.removeAllViews();paneHeader(n.structureType.isEmpty()?Library.typeLabel(n.type):n.structureType,this::showNoteList);
         LinearLayout form=pane;if(n.type.equals("quote")||n.type.equals("thought")){ScrollView scroll=new ScrollView(this);scroll.setId(R.id.quote_editor_scroll);scroll.setFillViewport(true);pane.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));form=d.column();scroll.addView(form,new ScrollView.LayoutParams(-1,-2));}
         saveStatus=d.text("Сохранено на устройстве",11,d.muted);form.addView(saveStatus);d.gap(form,12);
         structureType=null;quoteHeroButton=null;quoteTopicButton=null;if(n.type.equals("section")||n.type.equals("part")||n.type.equals("chapter")){form.addView(d.text("Структурный тип",12,d.muted));LinearLayout typeRow=d.row();structureType=d.edit("Тип записи",1);structureType.setId(R.id.structure_type);structureType.setSingleLine();structureType.setText(n.structureType.isEmpty()?Library.typeLabel(n.type):n.structureType);typeRow.addView(structureType,new LinearLayout.LayoutParams(0,d.dp(52),1));View choose=d.icon("next","Выбрать тип записи",this::chooseEditorStructureType);choose.setId(R.id.choose_structure_type);add(typeRow,choose,44,52);add(form,typeRow,-1,52);d.gap(form,8);}
-        noteTitle=n.type.equals("hero")?heroNameField(n):d.edit(n.type.equals("section")?"Наименование, включая нумерацию":"Название",1);noteTitle.setId(R.id.note_title);noteTitle.setMaxLines(2);noteTitle.setText(n.title);add(form,noteTitle,-1,58);d.gap(form,10);
+        noteTitle=n.type.equals("hero")?heroNameField(n.book,n.id):d.edit(n.type.equals("section")?"Наименование, включая нумерацию":"Название",1);noteTitle.setId(R.id.note_title);noteTitle.setMaxLines(2);noteTitle.setText(n.title);add(form,noteTitle,-1,58);d.gap(form,10);
         if(!n.type.equals("hero")&&!n.type.equals("thought")){Library.Note parent=n.parent==null?null:library.note(n.parent);TextView hierarchy=d.button(parent==null?"Раздел: общие записи":"Раздел: "+parent.label(),false,this::chooseParent);hierarchy.setMaxLines(1);hierarchy.setEllipsize(TextUtils.TruncateAt.END);add(form,hierarchy,-1,42);d.gap(form,8);}
         if(n.type.equals("thought")){addTopicButton(form,n);}
         LinearLayout sourceRow=d.row();boolean linked=!paper()&&n.source>=0&&n.source<book.chapters.size();TextView source=d.text(n.type.equals("thought")?"Моя мысль":linked?"Источник: "+book.chapters.get(n.source).title:(paper()||pdf())&&n.source>0?"Источник: страница "+n.source:"Источник: вся книга",11,d.silver);source.setMaxLines(2);source.setEllipsize(TextUtils.TruncateAt.END);if(linked&&!archived()&&!n.type.equals("thought"))source.setOnClickListener(v->{int target=editing.source;closePane();goChapter(target);});if(pdf()&&!archived()&&n.source>0&&!n.type.equals("thought"))source.setOnClickListener(v->{int page=n.source;closePane();if(pdfView!=null)pdfView.showPage(page);});weighted(sourceRow,source);add(sourceRow,d.icon("trash","Удалить запись",()->deleteNote(editing)),44,44);add(form,sourceRow,-1,48);d.gap(form,8);
@@ -464,19 +501,18 @@ public final class MainActivity extends Activity {
     private void chooseRelatedHero(String heroId){
         Library.Note hero=library.note(heroId);if(hero==null)return;List<Library.Note> candidates=library.heroes(hero.book,"name",false);candidates.removeIf(n->n.id.equals(heroId));if(candidates.isEmpty()){toast("Сначала добавьте ещё одного героя в конспект этой книги.");return;}
         LinearLayout box=d.column();box.setPadding(d.dp(20),d.dp(8),d.dp(20),d.dp(8));EditText search=d.edit("Первые буквы имени героя",1);search.setId(R.id.hero_search);search.setSingleLine();add(box,search,-1,56);d.gap(box,8);ListView list=new ListView(this);add(box,list,-1,220);TextView empty=d.text("Героев с таким началом имени нет",14,d.muted);box.addView(empty);list.setEmptyView(empty);
-        List<Library.Note> matches=new ArrayList<>();ArrayAdapter<String> adapter=heroLabels(new ArrayList<>());list.setAdapter(adapter);Runnable filter=()->{matches.clear();adapter.clear();String prefix=heroPrefix(search.getText().toString());for(Library.Note n:candidates)if(heroPrefix(n.label()).startsWith(prefix)){matches.add(n);adapter.add(n.label()+(library.heroRelationBetween(heroId,n.id)==null?"":" · связь уже есть"));}adapter.notifyDataSetChanged();};search.addTextChangedListener(watch(filter));filter.run();
+        List<Library.Note> matches=new ArrayList<>();ArrayAdapter<String> adapter=heroLabels(new ArrayList<>());list.setAdapter(adapter);Runnable filter=()->{matches.clear();adapter.clear();String prefix=Library.heroNameKey(search.getText().toString());for(Library.Note n:candidates)if(Library.heroNameKey(n.label()).startsWith(prefix)){matches.add(n);adapter.add(n.label()+(library.heroRelationBetween(heroId,n.id)==null?"":" · связь уже есть"));}adapter.notifyDataSetChanged();};search.addTextChangedListener(watch(filter));filter.run();
         AlertDialog dialog=new AlertDialog.Builder(dialogContext()).setTitle("Связать с героем").setView(box).setNegativeButton("Отмена",null).create();list.setOnItemClickListener((parent,view,index,id)->{Library.Note other=matches.get(index);Library.HeroRelation existing=library.heroRelationBetween(heroId,other.id);dialog.dismiss();editHeroRelation(heroId,other.id,existing==null?null:existing.id);});dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);dialog.show();
     }
-    private static String heroPrefix(String value){return value.trim().replaceAll("[\\s\\p{Z}]+"," ").toLowerCase(new Locale("ru"));}
     private ArrayAdapter<String> heroLabels(List<String> names){return new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,names){@Override public View getView(int pos,View recycled,ViewGroup parent){TextView label=d.text(getItem(pos),16,d.text);label.setPadding(d.dp(12),d.dp(12),d.dp(12),d.dp(12));label.setMinHeight(d.dp(48));label.setBackgroundColor(d.panel);return label;}@Override public View getDropDownView(int pos,View recycled,ViewGroup parent){return getView(pos,recycled,parent);}};}
-    private AutoCompleteTextView heroNameField(Library.Note note){
-        AutoCompleteTextView field=d.autoEdit("Имя героя");field.setThreshold(1);field.setSingleLine();field.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS);field.setDropDownBackgroundDrawable(d.surface(d.panel));List<String> names=new ArrayList<>();Set<String> seen=new HashSet<>();for(Library.Note n:library.heroes(note.book,"name",false))if(!n.id.equals(note.id)&&!n.title.trim().isEmpty()&&seen.add(heroPrefix(n.title)))names.add(n.title);
+    private AutoCompleteTextView heroNameField(String book,String excludedId){
+        AutoCompleteTextView field=d.autoEdit("Имя героя");field.setThreshold(1);field.setSingleLine();field.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS);field.setDropDownBackgroundDrawable(d.surface(d.panel));List<String> names=new ArrayList<>();Set<String> seen=new HashSet<>();for(Library.Note n:library.heroes(book,"name",false))if(!n.id.equals(excludedId)&&!Library.heroNameKey(n.title).isEmpty()&&seen.add(Library.heroNameKey(n.title)))names.add(n.title);
         ArrayAdapter<String> labels=heroLabels(new ArrayList<>());field.setAdapter(new PrefixNamesAdapter(names,labels));return field;
     }
     private final class PrefixNamesAdapter extends BaseAdapter implements Filterable {
         final List<String> all;final ArrayAdapter<String> visible;PrefixNamesAdapter(List<String> names,ArrayAdapter<String> rows){all=new ArrayList<>(names);visible=rows;}
         public int getCount(){return visible.getCount();}public String getItem(int index){return visible.getItem(index);}public long getItemId(int index){return index;}public View getView(int index,View row,ViewGroup parent){return visible.getView(index,row,parent);}
-        public Filter getFilter(){return new Filter(){protected FilterResults performFiltering(CharSequence query){List<String> names=new ArrayList<>();String prefix=heroPrefix(query==null?"":query.toString());if(!prefix.isEmpty())for(String name:all)if(heroPrefix(name).startsWith(prefix))names.add(name);FilterResults result=new FilterResults();result.values=names;result.count=names.size();return result;}@SuppressWarnings("unchecked") protected void publishResults(CharSequence query,FilterResults results){visible.setNotifyOnChange(false);visible.clear();visible.addAll((List<String>)results.values);visible.notifyDataSetChanged();notifyDataSetChanged();}};}
+        public Filter getFilter(){return new Filter(){protected FilterResults performFiltering(CharSequence query){List<String> names=new ArrayList<>();String prefix=Library.heroNameKey(query==null?"":query.toString());if(!prefix.isEmpty())for(String name:all)if(Library.heroNameKey(name).startsWith(prefix))names.add(name);FilterResults result=new FilterResults();result.values=names;result.count=names.size();return result;}@SuppressWarnings("unchecked") protected void publishResults(CharSequence query,FilterResults results){visible.setNotifyOnChange(false);visible.clear();visible.addAll((List<String>)results.values);visible.notifyDataSetChanged();notifyDataSetChanged();}};}
     }
     private void editHeroRelation(String heroId,String otherId,String relationId){
         Library.Note hero=library.note(heroId),other=library.note(otherId);Library.HeroRelation relation=relationId==null?null:library.heroRelation(relationId);if(hero==null||other==null)return;if(relationId!=null&&relation==null){toast("Связь уже удалена");showHeroRelations(heroId);return;}
@@ -502,7 +538,7 @@ public final class MainActivity extends Activity {
     private TextWatcher watch(Runnable change){return new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){change.run();}public void afterTextChanged(Editable e){}};}
     @Override protected void onPause(){cancelPageTurn();flushNote();if(detailsForm!=null)detailsForm.save();savePosition();super.onPause();}
     @Override protected void onDestroy(){cancelPageTurn();releaseReader();worker.shutdownNow();super.onDestroy();}
-    @Override protected void onSaveInstanceState(Bundle state){flushNote();if(detailsForm!=null){detailsForm.save();state.putString("details",detailsForm.book.id);}savePosition();state.putString("cover_book",coverBookId);state.putString("book",bookId!=null?bookId:pendingBookId);state.putBoolean("pane",paneOpen);state.putInt("tab",tab);state.putString("relations_hero",relationsHeroId);state.putString("topic_details",topicDetailsId);if(editing!=null)state.putString("editing",editing.id);super.onSaveInstanceState(state);}
+    @Override protected void onSaveInstanceState(Bundle state){flushNote();if(detailsForm!=null){detailsForm.save();state.putString("details",detailsForm.book.id);}savePosition();state.putString("cover_book",coverBookId);state.putString("book",bookId!=null?bookId:pendingBookId);state.putBoolean("pane",paneOpen);state.putInt("tab",tab);state.putString("relations_hero",relationsHeroId);state.putString("topic_details",topicDetailsId);if(editing!=null)state.putString("editing",editing.id);if(newHeroName!=null)state.putString("new_hero_name",newHeroName.getText().toString());super.onSaveInstanceState(state);}
     @Override public void onConfigurationChanged(Configuration config){cancelPageTurn();super.onConfigurationChanged(config);if(pane!=null&&paneOpen&&!archived()){FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)pane.getLayoutParams();lp.width=paneWidth();pane.setLayoutParams(lp);}}
-    @Override public void onBackPressed(){if(paneOpen&&topicDetailsId!=null){showNoteList();return;}if(paneOpen&&relationsHeroId!=null){Library.Note hero=library.note(relationsHeroId);if(hero!=null)openEditor(hero);else showNoteList();return;}if(paneOpen){closePane();return;}if(readerActive&&readerControlsVisible){setReaderControls(false);return;}if(bookId!=null&&!loading){if(archived())showLibrary();else showBookDetails(bookId);return;}if(pendingBookId!=null){showBookDetails(pendingBookId);return;}if(detailsForm!=null){showLibrary();return;}if(loading){showLibrary();return;}super.onBackPressed();}
+    @Override public void onBackPressed(){if(paneOpen&&newHeroName!=null){hideKeyboard();showNoteList();return;}if(paneOpen&&topicDetailsId!=null){showNoteList();return;}if(paneOpen&&relationsHeroId!=null){Library.Note hero=library.note(relationsHeroId);if(hero!=null)openEditor(hero);else showNoteList();return;}if(paneOpen){closePane();return;}if(readerActive&&readerControlsVisible){setReaderControls(false);return;}if(bookId!=null&&!loading){if(archived())showLibrary();else showBookDetails(bookId);return;}if(pendingBookId!=null){showBookDetails(pendingBookId);return;}if(detailsForm!=null){showLibrary();return;}if(loading){showLibrary();return;}super.onBackPressed();}
 }

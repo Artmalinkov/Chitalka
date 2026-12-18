@@ -25,7 +25,9 @@ public final class HeroSortChecks extends Instrumentation {
     private void expect(boolean value,String message){if(!value)throw new AssertionError(message);}
     private void pass(String message){checks.put(message);Bundle b=new Bundle();b.putString("check",message);sendStatus(0,b);}
     private AccessibilityNodeInfo find(AccessibilityNodeInfo node,String value){if(node==null)return null;if(value.equalsIgnoreCase(String.valueOf(node.getText()))||value.equals(String.valueOf(node.getContentDescription()))||value.equals(node.getViewIdResourceName()))return node;for(int i=0;i<node.getChildCount();i++){AccessibilityNodeInfo found=find(node.getChild(i),value);if(found!=null)return found;}return null;}
-    private void tap(String value){for(int i=0;i<60;i++){AccessibilityNodeInfo node=find(getUiAutomation().getRootInActiveWindow(),value);while(node!=null&&!node.isClickable())node=node.getParent();if(node!=null&&node.performAction(AccessibilityNodeInfo.ACTION_CLICK)){SystemClock.sleep(220);return;}SystemClock.sleep(100);}throw new AssertionError("Missing control: "+value);}
+    private void tap(String value){for(int i=0;i<60;i++){AccessibilityNodeInfo node=find(getUiAutomation().getRootInActiveWindow(),value);if(node==null)for(android.view.accessibility.AccessibilityWindowInfo window:getUiAutomation().getWindows()){node=find(window.getRoot(),value);if(node!=null)break;}while(node!=null&&!node.isClickable())node=node.getParent();if(node!=null&&node.performAction(AccessibilityNodeInfo.ACTION_CLICK)){SystemClock.sleep(220);return;}SystemClock.sleep(100);}throw new AssertionError("Missing control: "+value);}
+    private void inputHeroName(String name){runOnMainSync(()->((EditText)activity.findViewById(R.id.note_title)).setText(name));}
+    private String editorText(int id){java.util.concurrent.atomic.AtomicReference<String> value=new java.util.concurrent.atomic.AtomicReference<>();runOnMainSync(()->{TextView field=activity.findViewById(id);value.set(field==null?null:field.getText().toString());});return value.get();}
     private void invoke(String name,String id)throws Exception{Method m=MainActivity.class.getDeclaredMethod(name,String.class);m.setAccessible(true);runOnMainSync(()->{try{m.invoke(activity,id);}catch(Exception e){throw new RuntimeException(e);}});SystemClock.sleep(350);}
     private void refresh()throws Exception{Method m=MainActivity.class.getDeclaredMethod("showNoteList");m.setAccessible(true);runOnMainSync(()->{try{m.invoke(activity);}catch(Exception e){throw new RuntimeException(e);}});SystemClock.sleep(220);}
     private Library.Note hero(String book,String name,long date){Library.Note n=library.add(book,"hero",-1,"Описание "+name);n.title=name;library.save(n);ContentValues values=new ContentValues();values.put("created",date);library.getWritableDatabase().update("notes",values,"id=?",new String[]{n.id});return library.note(n.id);}
@@ -57,9 +59,13 @@ public final class HeroSortChecks extends Instrumentation {
         String ties=paper();Library.Note first=hero(ties," анна ",1000),second=hero(ties,"Анна",1000);expect(library.heroes(ties,"name",false).get(0).id.equals(first.id)&&library.heroes(ties,"name",true).get(0).id.equals(second.id),"Equal names and dates have stable insertion tie-breaker");
         String legacy=paper();hero(legacy,"Первый старый",0);hero(legacy,"Второй старый",0);hero(legacy,"Новый",1000);order(legacy,"added",true,"Новый","Второй старый","Первый старый");order(legacy,"added",false,"Первый старый","Второй старый","Новый");
         pass("Дата добавления неизменна при правке; одинаковые имена/даты и прежние записи имеют устойчивый порядок");
-        String book=paper();Library.BookRow row=library.book(book);row.title="Сортировка героев — проверка";library.saveBook(row);hero(book,"Яков",1000);hero(book,"Анна",2000);hero(book,"Борис",3000);
+        String book=paper();Library.BookRow row=library.book(book);row.title="Сортировка героев — проверка";library.saveBook(row);hero(book,"Яков",1000);Library.Note originalAnna=hero(book,"Анна",2000),originalBoris=hero(book,"Борис",3000);
+        Library.HeroRelation originalLink=library.connectHeroes(originalAnna.id,originalBoris.id,"Знакомые");
+        Library.Note linkedQuote=library.add(book,"quote",-1,"Цитата Анны");
+        library.linkQuoteHero(linkedQuote.id,originalAnna.id);
+        hero(paper(),"Вера",1000);
         prefs.edit().remove("hero_sort").remove("hero_desc").commit();
-        AccessibilityServiceInfo info=getUiAutomation().getServiceInfo();info.flags|=AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;getUiAutomation().setServiceInfo(info);
+        AccessibilityServiceInfo info=getUiAutomation().getServiceInfo();info.flags|=AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS|AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;getUiAutomation().setServiceInfo(info);
         activity=startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));runOnMainSync(()->activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));invoke("showBookDetails",book);tap("ru.devimind.chitalka:id/read_book");tap("Конспект");tap("Герои");uiOrder("Борис","Анна","Яков");shot("newest-first");
         tap("ru.devimind.chitalka:id/hero_sort_direction");uiOrder("Яков","Анна","Борис");expect(!prefs.getBoolean("hero_desc",true),"Date ascending persisted");
         tap("ru.devimind.chitalka:id/hero_sort");tap("Отмена");uiOrder("Яков","Анна","Борис");
@@ -72,7 +78,26 @@ public final class HeroSortChecks extends Instrumentation {
         for(int i=0;i<100&&activity.findViewById(R.id.hero_sort)==null;i++)SystemClock.sleep(100);uiOrder("Яков","Борис","Анна");
         runOnMainSync(activity::finish);activity=startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));invoke("showBookDetails",book);tap("ru.devimind.chitalka:id/read_book");tap("Конспект");tap("Герои");uiOrder("Яков","Борис","Анна");
         pass("Настройка сохраняется при пересоздании Activity и новом запуске приложения");
-        tap("ru.devimind.chitalka:id/hero_sort");tap("По дате добавления");uiOrder("Борис","Анна","Яков");tap("+  Добавить");runOnMainSync(()->((EditText)activity.findViewById(R.id.note_title)).setText("Вера"));tap("Назад к записям");uiOrder("Вера","Борис","Анна","Яков");
+        int initialCount=library.heroes(book,"added",false).size();
+        tap("+  Добавить");inputHeroName(" ан");tap("Анна");
+        expect("Описание Анна".equals(editorText(R.id.note_body)),"Suggestion opens the existing hero editor");
+        expect(library.heroes(book,"added",false).size()==initialCount,"Suggestion creates no duplicate");
+        tap("Назад к записям");
+        tap("+  Добавить");inputHeroName("  аННа  ");tap("Продолжить");
+        expect("Анна".equals(editorText(R.id.note_title))&&"Описание Анна".equals(editorText(R.id.note_body)),"Typed name opens original hero regardless of case and spaces");
+        runOnMainSync(()->((EditText)activity.findViewById(R.id.note_body)).setText("Дополненное описание Анны"));
+        tap("Готово");
+        expect(library.note(originalAnna.id).body.equals("Дополненное описание Анны")&&library.note(originalAnna.id).created==2000,"Edits go to the original ID with its original creation date");
+        expect(library.heroRelation(originalLink.id)!=null&&library.note(linkedQuote.id).quoteHero.equals(originalAnna.id),"Relationship and quote reference remain on the original hero");
+        tap("+  Добавить");inputHeroName("   ");tap("Продолжить");
+        expect(editorText(R.id.note_body)==null,"Blank name stays in the name form");
+        tap("Назад к записям");
+        expect(library.heroes(book,"added",false).size()==initialCount,"No blank record or duplicate was created");
+        pass("Подсказка и ручной ввод открывают исходную карточку с её связью и цитатой. Пустой ввод и отмена не создают карточку");
+        tap("ru.devimind.chitalka:id/hero_sort");tap("По дате добавления");uiOrder("Борис","Анна","Яков");
+        tap("+  Добавить");inputHeroName("Вера");tap("Продолжить");
+        expect("Вера".equals(editorText(R.id.note_title))&&"".equals(editorText(R.id.note_body)),"An identical name in another book does not prevent creation");
+        tap("Назад к записям");uiOrder("Вера","Борис","Анна","Яков");
         tap("Яков");runOnMainSync(()->((EditText)activity.findViewById(R.id.note_body)).setText("Ещё одна правка"));tap("Назад к записям");uiOrder("Вера","Борис","Анна","Яков");
         pass("Добавленный через интерфейс герой появляется сверху; правка старого героя не меняет дату");
         library.deleteBook(book,false);invoke("showBookDetails",book);tap("Герои");uiOrder("Вера","Борис","Анна","Яков");tap("ru.devimind.chitalka:id/hero_sort");tap("По алфавиту");uiOrder("Анна","Борис","Вера","Яков");
